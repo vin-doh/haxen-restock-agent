@@ -17,7 +17,7 @@ export default async function LivePage() {
   return (
     <section>
       <h1 style={{ fontSize: 32, margin: "8px 0 8px", letterSpacing: "-0.02em" }}>Live on Celo</h1>
-      <p className="lead">Read straight from Celo mainnet: the agent wallet's balances and every USD₮ and cedi (GHSm) transfer in or out of it, with its attribution tag checked.</p>
+      <p className="lead">Read straight from Celo mainnet: the agent wallet's balances and every USDC, USD₮ and cedi (GHSm) transfer in or out of it, with its attribution tag checked.</p>
       {!wallet || !/^0x[0-9a-fA-F]{40}$/.test(wallet) ? <NotLiveYet /> : <Live wallet={wallet} agentId={agentId} startBlock={startBlock} />}
     </section>
   );
@@ -38,7 +38,7 @@ async function Live({ wallet, agentId, startBlock }: { wallet: Address; agentId?
   const chain = viemChainReader(client);
   let content: React.ReactNode;
   try {
-    const [usdt, ghs, head] = await Promise.all([chain.balance("USDT", wallet), chain.balance("GHSm", wallet), chain.blockNumber()]);
+    const [usdc, ghs, head] = await Promise.all([chain.balance("USDC", wallet), chain.balance("GHSm", wallet), chain.blockNumber()]);
     const from = startBlock ?? (head > 200_000n ? head - 200_000n : 0n);
     const logs = (await Promise.all(TRACKED.map((t) => chain.transfers(t, wallet, from, head)))).flat();
     const byTx = new Map<string, typeof logs>();
@@ -49,7 +49,7 @@ async function Live({ wallet, agentId, startBlock }: { wallet: Address; agentId?
     content = (
       <>
         <div className="stats">
-          <div className="card"><div style={{ color: "var(--muted)", fontSize: 13 }}>USD₮ in wallet</div><div className="big">{atomicToWhole(usdt, 6)}</div></div>
+          <div className="card"><div style={{ color: "var(--muted)", fontSize: 13 }}>USDC in wallet</div><div className="big">{atomicToWhole(usdc, 6)}</div></div>
           <div className="card"><div style={{ color: "var(--muted)", fontSize: 13 }}>Cedis (GHSm) in wallet</div><div className="big">{Number(atomicToWhole(ghs, 18)).toLocaleString("en-US", { maximumFractionDigits: 2 })}</div></div>
           <div className="card"><div style={{ color: "var(--muted)", fontSize: 13 }}>Transactions found</div><div className="big">{byTx.size}</div></div>
         </div>
@@ -68,7 +68,7 @@ async function Live({ wallet, agentId, startBlock }: { wallet: Address; agentId?
         <div className="card" style={{ marginTop: 16 }}>
           <h3>Transfers since block {from.toString()}</h3>
           {txs.length === 0 ? (
-            <div className="empty">No USD₮ or cedi transfers yet.</div>
+            <div className="empty">No USDC or cedi transfers yet.</div>
           ) : (
             <div className="scroll">
               <table>

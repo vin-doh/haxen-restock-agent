@@ -13,7 +13,8 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-export type Currency = "USDT" | "cNGN" | "GHSm";
+export type Currency = "USDT" | "USDC" | "cNGN" | "GHSm";
+export type LocalCurrency = Exclude<Currency, "USDT" | "USDC">;
 
 export const PAYMENT_STATES = [
   "CREATED",          // order approved, nothing sent yet
@@ -396,11 +397,11 @@ export const ACCOUNTS = {
   unexplained: "suspense:unexplained",
 } as const;
 
-/** USD₮ -> local stablecoin conversion: each currency balances through the FX clearing account. */
-export function fxConversionPostings(usdtPaid: bigint, received: bigint, currency: Exclude<Currency, "USDT"> = "cNGN"): Posting[] {
+/** Dollar stablecoin -> local stablecoin conversion: each currency balances through the FX clearing account. */
+export function fxConversionPostings(usdtPaid: bigint, received: bigint, currency: LocalCurrency = "cNGN", dollar: "USDT" | "USDC" = "USDT"): Posting[] {
   return [
-    { account: ACCOUNTS.wallet, currency: "USDT", amount: -usdtPaid },
-    { account: ACCOUNTS.fxClearing, currency: "USDT", amount: usdtPaid },
+    { account: ACCOUNTS.wallet, currency: dollar, amount: -usdtPaid },
+    { account: ACCOUNTS.fxClearing, currency: dollar, amount: usdtPaid },
     { account: ACCOUNTS.fxClearing, currency, amount: -received },
     { account: ACCOUNTS.wallet, currency, amount: received },
   ];

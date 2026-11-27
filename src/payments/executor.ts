@@ -2,15 +2,15 @@
 //   CREATED -> QUOTED -> SWAP_SUBMITTING -> SWAPPED -> PAY_SUBMITTING -> PAID
 //
 // The swap goes through the FX rail for the supplier's currency: Mento for Ghana cedis (GHSm),
-// Textile FX for naira (cNGN). Suppliers paid in USD₮ need no swap.
+// Textile FX for naira (cNGN). Suppliers paid in the dollar stablecoin itself need no swap.
 //
 // Before anything is sent, the step's intent is saved. If the process dies mid-step, the next
 // run asks the outside world what actually happened (the venue, or the chain's Transfer logs)
 // instead of guessing, so a crash can delay a payment but never pay a supplier twice.
 import type { Address, Hex } from "viem";
-import { TOKENS, atomicToWhole } from "../config.ts";
+import { TOKENS, atomicToWhole, dollarLabel } from "../config.ts";
 import { type FxPlan, type FxRail, NoRouteError } from "../fx/rail.ts";
-import { type Currency, type Ledger, type Payment, StaleStateError, fxConversionPostings, supplierPaymentPostings } from "../ledger/ledger.ts";
+import { type Currency, type LocalCurrency, type Ledger, type Payment, StaleStateError, fxConversionPostings, supplierPaymentPostings } from "../ledger/ledger.ts";
 import type { PurchaseOrder } from "../planner.ts";
 import { isUnspendable } from "../inventory/source.ts";
 import { type AgentWallet, WalletBlockedError, WalletFailedError, transferCall } from "../wallet/altana.ts";
@@ -26,7 +26,9 @@ export type ExecutorOptions = {
 };
 
 export type Outcome = { payment: Payment; note: string };
-export type Rails = Partial<Record<Exclude<Currency, "USDT">, FxRail>>;
+export type Rails = Partial<Record<LocalCurrency, FxRail>>;
+
+const isDollar = (c: Currency): c is "USDT" | "USDC" => c === "USDT" || c === "USDC";
 
 export class PaymentExecutor {
   private readonly ledger: Ledger;
@@ -114,15 +116,15 @@ export class PaymentExecutor {
   // ---------- steps ----------
 
   private rail(p: Payment): FxRail {
-    const rail = p.currency === "USDT" ? undefined : this.rails[p.currency];
+    const rail = isDollar(p.currency) ? undefined : this.rails[p.currency];
     if (!rail) throw new Error(`No FX rail configured for ${p.currency}`);
     return rail;
   }
 
   private async fromCreated(p: Payment): Promise<{ payment: Payment; stop?: boolean; note: string }> {
-    if (p.currency === "USDT") {
+    if (isDollar(p.currency)) {
       this.checkBudget(p.amount, p);
-      return { payment: this.ledger.transition(p, "SWAPPED", { detail: "supplier is paid in USD₮; no conversion", fields: { usdtSpent: p.amount } }), note: "" };
+      return { payment: this.ledger.transition(p, "SWAPPED", { detail: `supplier is paid in ${dollarLabel(p.currency)}; no conversion`, fields: { usdtSpent: p.amount } }), note: "" };
     }
 
     const rail = this.rail(p);
@@ -134,7 +136,7 @@ export class PaymentExecutor {
       throw e;
     }
     const cur = TOKENS[p.currency];
-    this.opts.log(`${p.purchaseOrderId}: ${rail.name} quote ${plan.ref}: ${atomicToWhole(plan.usdtIn, 6)} USD₮ -> at least ${atomicToWhole(plan.minOut, cur.decimals)} ${p.currency}`);
+    this.opts.log(`${p.purchaseOrderId}: ${rail.name} quote ${plan.ref}: ${atomicToWhole(plan.usdtIn, 6)} ${dollarLabel(rail.dollar)} -> at least ${atomicToWhole(plan.minOut, cur.decimals)} ${p.currency}`);
 
     try {
       this.checkBudget(plan.usdtIn, p);
@@ -182,7 +184,7 @@ export class PaymentExecutor {
       return this.ledger.transition(submitting, "SWAPPED", {
         detail: txHash,
         fields: { swapTx: txHash!, rfqClaim: null },
-        book: { kind: "fx_conversion", txHash: txHash!, postings: fxConversionPostings(plan.usdtIn, out, p.currency as Exclude<Currency, "USDT">), memo: `${rail.name} ${plan.ref}` },
+        book: { kind: "fx_conversion", txHash: txHash!, postings: fxConversionPostings(plan.usdtIn, out, p.currency as LocalCurrency, rail.dollar), memo: `${rail.name} ${plan.ref}` },
       });
     } catch (e) {
       if (e instanceof WalletBlockedError) {
@@ -210,7 +212,7 @@ export class PaymentExecutor {
         payment: this.ledger.transition(p, "SWAPPED", {
           detail: `recovered: ${r.txHash}`,
           fields: { swapTx: r.txHash, rfqClaim: null },
-          book: { kind: "fx_conversion", txHash: r.txHash, postings: fxConversionPostings(r.usdtIn, r.out, p.currency as Exclude<Currency, "USDT">), memo: `${rail.name} ${p.rfqId} (recovered)` },
+          book: { kind: "fx_conversion", txHash: r.txHash, postings: fxConversionPostings(r.usdtIn, r.out, p.currency as LocalCurrency, rail.dollar), memo: `${rail.name} ${p.rfqId} (recovered)` },
         }),
         note: "",
       };
@@ -228,7 +230,7 @@ export class PaymentExecutor {
   }
 
   private async releaseStaleQuote(p: Payment): Promise<Payment> {
-    if (p.rfqId && p.currency !== "USDT") await this.rail(p).release(p.rfqId, this.ledger.rfqClaim(p.id));
+    if (p.rfqId && !isDollar(p.currency)) await this.rail(p).release(p.rfqId, this.ledger.rfqClaim(p.id));
     return this.ledger.transition(p, "CREATED", { detail: "stale quote released", fields: { rfqClaim: null } });
   }
 
@@ -273,10 +275,10 @@ export class PaymentExecutor {
 
   private checkBudget(usdt: bigint, p: Payment): void {
     if (usdt > this.opts.maxUsdtPerOrder) {
-      throw new WalletBlockedError("local_order_limit", `${p.purchaseOrderId} needs ${atomicToWhole(usdt, 6)} USD₮, over the per-order limit of ${atomicToWhole(this.opts.maxUsdtPerOrder, 6)}`);
+      throw new WalletBlockedError("local_order_limit", `${p.purchaseOrderId} needs ${atomicToWhole(usdt, 6)} dollars, over the per-order limit of ${atomicToWhole(this.opts.maxUsdtPerOrder, 6)}`);
     }
     if (this.spentThisRun + usdt > this.opts.maxUsdtPerRun) {
-      throw new WalletBlockedError("local_run_limit", `${p.purchaseOrderId} would take this run to ${atomicToWhole(this.spentThisRun + usdt, 6)} USD₮, over the per-run limit of ${atomicToWhole(this.opts.maxUsdtPerRun, 6)}`);
+      throw new WalletBlockedError("local_run_limit", `${p.purchaseOrderId} would take this run to ${atomicToWhole(this.spentThisRun + usdt, 6)} dollars, over the per-run limit of ${atomicToWhole(this.opts.maxUsdtPerRun, 6)}`);
     }
     this.spentThisRun += usdt;
   }

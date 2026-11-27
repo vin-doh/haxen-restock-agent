@@ -104,16 +104,16 @@ export default function DemoClient({ items }: { items: Item[] }) {
         ))}
 
         <label className="field">
-          Agent's per-order limit (USD₮)
+          Agent's per-order limit (USDC)
           <small>The agent stops before quoting anything bigger.</small>
         </label>
         <input type="number" min={0} value={perOrder} onChange={(e) => setPerOrder(Number(e.target.value) || 0)} />
-        <label className="field">Agent's per-run limit (USD₮)</label>
+        <label className="field">Agent's per-run limit (USDC)</label>
         <input type="number" min={0} value={perRun} onChange={(e) => setPerRun(Number(e.target.value) || 0)} />
 
         <p style={{ fontSize: 13, color: "var(--muted)", margin: "14px 0" }}>
           {rate ? (
-            <>Priced at {rate.live ? "Mento's live rate" : "a fixed fallback rate"}: GH₵{rate.ghsPerUsd.toLocaleString("en-US", { maximumFractionDigits: 2 })} per USD₮.</>
+            <>Priced at {rate.live ? "Mento's live rate" : "a fixed fallback rate"}: GH₵{rate.ghsPerUsd.toLocaleString("en-US", { maximumFractionDigits: 2 })} per USDC.</>
           ) : (
             "Fetching Mento's live rate…"
           )}

@@ -12,7 +12,7 @@ import {
 } from "@altananetwork/sdk";
 import { createPublicClient, encodeFunctionData, erc20Abi, http, parseAbiItem, parseEventLogs, type Address, type Hex, type PublicClient } from "viem";
 import { celo } from "viem/chains";
-import { CONTRACTS, TOKENS } from "../config.ts";
+import { CONTRACTS, TOKENS, type Dollar } from "../config.ts";
 
 export type Call = { to: Address; data: Hex; value?: bigint };
 
@@ -75,8 +75,10 @@ export class AltanaAgentWallet implements AgentWallet {
   private readonly session: Session;
   private readonly client: ReturnType<typeof makeAltanaClient>;
   private readonly chain: PublicClient;
+  private readonly dollar: Dollar;
 
-  constructor(session: Session, client: ReturnType<typeof makeAltanaClient>, chain: PublicClient) {
+  constructor(session: Session, client: ReturnType<typeof makeAltanaClient>, chain: PublicClient, dollar: Dollar = "USDT") {
+    this.dollar = dollar;
     this.session = session;
     this.client = client;
     this.chain = chain;
@@ -89,7 +91,7 @@ export class AltanaAgentWallet implements AgentWallet {
       const res = await this.client.execute({
         session: this.session,
         calls: calls.map((c) => ({ to: c.to, data: c.data, value: c.value ?? 0n })),
-        feeToken: TOKENS.USDT.address, // relay fees come out of the session's USD₮ cap
+        feeToken: TOKENS[this.dollar].address, // relay fees come out of the session's dollar cap
       });
       if (res.status === "CONFIRMED" && res.transactionHash) return { txHash: res.transactionHash };
       throw new WalletFailedError(`${label}: relay status ${res.status}${res.statusCode ? ` (${res.statusCode})` : ""}`, res.transactionHash);
@@ -150,24 +152,25 @@ export function transferCall(token: Address, to: Address, amount: bigint): Call 
 
 /**
  * The permissions the owner grants the agent. Exactly the calls the restock flow makes:
- *  - approve USD₮ (the exchange pulls exactly the swap's input)
+ *  - approve the dollar token, USDC or USD₮ (the exchange pulls exactly the swap's input)
  *  - swap on Mento's Router (cedis) or Textile's settlement contracts (naira)
- *  - transfer GHSm, cNGN or USD₮ (paying the supplier)
- * Caps are per UTC day, in atomic units. The USD₮ cap also pays the relay's fees.
+ *  - transfer GHSm, cNGN or the dollar token (paying the supplier)
+ * Caps are per UTC day, in atomic units. The dollar cap also pays the relay's fees.
  */
-export function restockPermissions(caps: { usdtPerDay: bigint; ghsPerDay: bigint; cngnPerDay?: bigint }) {
+export function restockPermissions(caps: { usdtPerDay: bigint; ghsPerDay: bigint; cngnPerDay?: bigint; dollar?: Dollar }) {
+  const dollar = TOKENS[caps.dollar ?? "USDT"].address;
   const calls: Array<{ signature?: string; to: Address }> = [
-    { signature: "approve(address,uint256)", to: TOKENS.USDT.address },
+    { signature: "approve(address,uint256)", to: dollar },
     { to: CONTRACTS.mentoRouter },
     { signature: "transfer(address,uint256)", to: TOKENS.GHSm.address },
-    { signature: "transfer(address,uint256)", to: TOKENS.USDT.address },
+    { signature: "transfer(address,uint256)", to: dollar },
   ];
   const spend = [
-    { limit: caps.usdtPerDay, period: "day" as const, token: TOKENS.USDT.address },
+    { limit: caps.usdtPerDay, period: "day" as const, token: dollar },
     { limit: caps.ghsPerDay, period: "day" as const, token: TOKENS.GHSm.address },
   ];
   // Naira suppliers (via Textile) only when the owner sets a cNGN cap.
-  if (caps.cngnPerDay && caps.cngnPerDay > 0n) {
+  if (caps.cngnPerDay && caps.cngnPerDay > 0n && (caps.dollar ?? "USDT") === "USDT") {
     calls.push({ to: CONTRACTS.textileReactor }, { to: CONTRACTS.textileVaultExecutor }, { signature: "transfer(address,uint256)", to: TOKENS.cNGN.address });
     spend.push({ limit: caps.cngnPerDay, period: "day" as const, token: TOKENS.cNGN.address });
   }

@@ -1,10 +1,10 @@
 // Owner-side actions. These need OWNER_PRIVATE_KEY and are meant to run on the owner's
 // machine, not where the agent runs.
-import { signerFromPrivateKey, type Session } from "@altananetwork/sdk";
+import { NATIVE_TOKEN, signerFromPrivateKey, type Session } from "@altananetwork/sdk";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { TOKENS } from "../config.ts";
+import { TOKENS, type Dollar } from "../config.ts";
 import type { ProofSigner } from "../fx/textile.ts";
 import { makeAltanaClient, restockPermissions } from "./altana.ts";
 import { saveSession } from "./session-store.ts";
@@ -23,6 +23,8 @@ export async function grantAgentSession(p: {
   ghsPerDay: bigint;
   /** Only for naira suppliers via Textile. Leave out to keep Textile off the allowlist. */
   cngnPerDay?: bigint;
+  /** The dollar token the agent spends and pays fees in. */
+  dollar?: Dollar;
   days: number;
   sessionPath: string;
   envPath?: string;
@@ -37,10 +39,11 @@ export async function grantAgentSession(p: {
   const result = await client.grantSession({
     wallet,
     signer,
-    permissions: restockPermissions({ usdtPerDay: p.usdtPerDay, ghsPerDay: p.ghsPerDay, cngnPerDay: p.cngnPerDay }),
+    permissions: restockPermissions({ usdtPerDay: p.usdtPerDay, ghsPerDay: p.ghsPerDay, cngnPerDay: p.cngnPerDay, dollar: p.dollar }),
     expiry: Math.floor(Date.now() / 1000) + p.days * 24 * 3600,
     sessionSigner: signerFromPrivateKey(sessionKey),
-    feeToken: TOKENS.USDT.address,
+    // The session may pay relay fees only in the dollar token, out of its daily dollar cap.
+    feeToken: TOKENS[p.dollar ?? "USDT"].address,
     onStatus: (s) => log(`grant: ${s}`),
   });
   if (result.status !== "granted") throw new Error(`Session grant did not confirm (status ${result.status})`);
@@ -49,10 +52,11 @@ export async function grantAgentSession(p: {
   return result;
 }
 
-export async function revokeAgentSession(p: { ownerKey: Hex; attributionCode: string; session: Session }) {
+export async function revokeAgentSession(p: { ownerKey: Hex; attributionCode: string; session: Session; dollar?: Dollar }) {
   const client = makeAltanaClient(p.attributionCode);
   const { signer, wallet } = ownerWallet(p.ownerKey);
-  return client.revokeSession({ wallet, signer, session: p.session, feeToken: TOKENS.USDT.address });
+  // The owner pays the revoke: in the dollar token if held, otherwise in CELO.
+  return client.revokeSession({ wallet, signer, session: p.session, feeToken: [TOKENS[p.dollar ?? "USDT"].address, NATIVE_TOKEN] });
 }
 
 /**

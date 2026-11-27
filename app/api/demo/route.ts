@@ -1,6 +1,6 @@
 // Runs one simulated restock with the agent's real code. Nothing here touches mainnet:
 // the wallet, Mento and the chain are simulators. Only the cedi rate is live
-// (Mento's own quote for USD₮ -> GHSm on Celo), so the numbers match today's market.
+// (Mento's own quote for USDC -> GHSm on Celo), so the numbers match today's market.
 import { SCENARIOS, runDemo, type Scenario } from "../../../src/sim/demo.ts";
 import { TOKENS } from "../../../src/config.ts";
 
@@ -19,7 +19,7 @@ async function liveRate(): Promise<{ ghsPerUsd: number; live: boolean }> {
     const mento = await Mento.create(ChainId.CELO);
     const tenUsd = 10n * 10n ** 6n;
     const out = await Promise.race([
-      mento.quotes.getAmountOut(TOKENS.USDT.address, TOKENS.GHSm.address, tenUsd),
+      mento.quotes.getAmountOut(TOKENS.USDC.address, TOKENS.GHSm.address, tenUsd),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 8_000)),
     ]);
     const rate = Number(out) / 1e18 / 10; // all-in: Mento's route cost included

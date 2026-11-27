@@ -4,7 +4,8 @@
 //   run [--yes]                Plan, then pay each order. Without --yes it stops before sending.
 //   status                     Payments, their history, and the ledger's balances.
 //   reconcile [--from-block N] Match the ledger against the chain and report differences.
-//   owner:grant --usdt-per-day N --ghs-per-day N [--cngn-per-day N] [--days N]   Grant the agent its session key.
+//   owner:grant --usd-per-day N --ghs-per-day N [--cngn-per-day N] [--days N]   Grant the agent its session key
+//                              (daily caps; the dollar token is DOLLAR in .env: USDC or USDT).
 //   owner:revoke               Revoke the agent's session key in one transaction.
 //   owner:identity             Register (or re-register) the agent's ERC-8004 identity.
 //   owner:resume <paymentId>   Put a BLOCKED payment back in line.
@@ -41,6 +42,7 @@ const { values, positionals } = parseArgs({
   options: {
     yes: { type: "boolean", default: false },
     "from-block": { type: "string" },
+    "usd-per-day": { type: "string" },
     "usdt-per-day": { type: "string" },
     "ghs-per-day": { type: "string" },
     "cngn-per-day": { type: "string" },
@@ -107,11 +109,12 @@ async function main(): Promise<void> {
       const ledger = new Ledger(settings.dbPath);
       try {
         const session = loadSession(settings.sessionPath, requireKey("SESSION_PRIVATE_KEY"));
-        const wallet = new AltanaAgentWallet(session, makeAltanaClient(settings.attributionCode), makePublicClient(settings.rpcUrl));
+        const wallet = new AltanaAgentWallet(session, makeAltanaClient(settings.attributionCode), makePublicClient(settings.rpcUrl), settings.dollar);
         const ownerKey = process.env.OWNER_PRIVATE_KEY;
         const fx = new TextileClient({ signProof: ownerKey ? ownerProofSigner(requireKey("OWNER_PRIVATE_KEY")) : undefined });
         // Cedis through Mento; naira through Textile.
-        const rails = { GHSm: new MentoRail(await createMentoQuoter(), wallet), cNGN: new TextileRail(fx) };
+        // Textile quotes against USD₮ only, so naira suppliers are available only when DOLLAR=USDT.
+        const rails = { GHSm: new MentoRail(await createMentoQuoter(), wallet, { dollar: settings.dollar }), ...(settings.dollar === "USDT" ? { cNGN: new TextileRail(fx) } : {}) };
         const exec = new PaymentExecutor(ledger, wallet, rails, { maxUsdtPerOrder: settings.maxUsdtPerOrder, maxUsdtPerRun: settings.maxUsdtPerRun, log });
         // Finish anything an earlier run left half-done before starting new orders.
         for (const p of ledger.list(["QUOTED", "SWAP_SUBMITTING", "SWAPPED", "PAY_SUBMITTING"])) {
@@ -168,7 +171,7 @@ async function main(): Promise<void> {
       const [celoWei, nonce, code] = await Promise.all([chain.getBalance({ address }), chain.getTransactionCount({ address }), chain.getCode({ address })]);
       log(`Wallet ${address}`);
       log(`  CELO  ${atomicToWhole(celoWei, 18)}`);
-      for (const t of ["USDT", "GHSm", "cNGN"] as const) {
+      for (const t of ["USDC", "USDT", "GHSm", "cNGN"] as const) {
         const bal = (await chain.readContract({ address: TOKENS[t].address, abi: erc20Abi, functionName: "balanceOf", args: [address] })) as bigint;
         log(`  ${t.padEnd(5)} ${atomicToWhole(bal, TOKENS[t].decimals)}`);
       }
@@ -203,6 +206,7 @@ async function main(): Promise<void> {
       try {
         const session = loadSession(settings.sessionPath, requireKey("SESSION_PRIVATE_KEY"));
         const report = await reconcile(ledger, viemChainReader(makePublicClient(settings.rpcUrl)), session.walletAddress, settings.attributionCode, {
+          dollar: settings.dollar,
           fromBlock: values["from-block"] ? BigInt(values["from-block"]) : undefined,
         });
         log(`Reconciled blocks ${report.fromBlock}..${report.toBlock}`);
@@ -215,13 +219,16 @@ async function main(): Promise<void> {
     }
 
     case "owner:grant": {
-      if (!values["usdt-per-day"] || !values["ghs-per-day"]) throw new Error("Give the daily caps: --usdt-per-day 30 --ghs-per-day 300 (add --cngn-per-day N only for naira suppliers)");
+      const usdPerDay = values["usd-per-day"] ?? values["usdt-per-day"];
+      if (!usdPerDay || !values["ghs-per-day"]) throw new Error(`Give the daily caps: --usd-per-day 6 --ghs-per-day 60 (in ${settings.dollar} and GHSm; add --cngn-per-day N only for naira suppliers)`);
+      log(`Dollar token: ${settings.dollar}`);
       const ownerKey = requireKey("OWNER_PRIVATE_KEY");
       log(`Owner wallet: ${privateKeyToAccount(ownerKey).address}`);
       await grantAgentSession({
         ownerKey,
         attributionCode: settings.attributionCode,
-        usdtPerDay: wholeToAtomic(values["usdt-per-day"], 6),
+        usdtPerDay: wholeToAtomic(usdPerDay, 6),
+        dollar: settings.dollar,
         ghsPerDay: wholeToAtomic(values["ghs-per-day"], 18),
         cngnPerDay: values["cngn-per-day"] ? wholeToAtomic(values["cngn-per-day"], 6) : undefined,
         days: Number(values.days),
@@ -234,7 +241,7 @@ async function main(): Promise<void> {
     case "owner:revoke": {
       const ownerKey = requireKey("OWNER_PRIVATE_KEY");
       const session = loadSession(settings.sessionPath, requireKey("SESSION_PRIVATE_KEY"));
-      const r = await revokeAgentSession({ ownerKey, attributionCode: settings.attributionCode, session });
+      const r = await revokeAgentSession({ ownerKey, attributionCode: settings.attributionCode, session, dollar: settings.dollar });
       log(`Revoke ${r.status}: ${r.transactionHash ? `https://celoscan.io/tx/${r.transactionHash}` : "(no tx hash)"}`);
       return;
     }

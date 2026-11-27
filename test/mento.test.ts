@@ -7,6 +7,7 @@ import { PaymentExecutor } from "../src/payments/executor.ts";
 import { reconcile } from "../src/payments/reconcile.ts";
 import type { PurchaseOrder } from "../src/planner.ts";
 import { FakeChain, FakeMento, FakeTextile, FakeWallet, SUPPLIER, WALLET, type WalletScript } from "../src/sim/rails.ts";
+import { restockPermissions } from "../src/wallet/altana.ts";
 
 const GHS = (n: number) => BigInt(n) * 10n ** 18n;
 
@@ -103,4 +104,34 @@ test("no Mento route: nothing sent, the payment waits for the next run", async (
   const r = await exec.payOrder(order());
   assert.equal(r.payment.state, "CREATED");
   assert.equal(wallet.executeCount, 0);
+});
+
+test("USDC as the dollar token: swaps USDC to cedis, pays fees in USDC, and the books match the chain", async () => {
+  const chain = new FakeChain();
+  const fx = new FakeTextile();
+  const mento = new FakeMento();
+  const wallet = new FakeWallet(chain, fx, {}, mento);
+  wallet.dollar = "USDC";
+  chain.mint("USDC", WALLET, 6_500_000n); // the user's 6.5 USDC
+  const ledger = new Ledger(":memory:");
+  const exec = new PaymentExecutor(ledger, wallet, { GHSm: new MentoRail(mento, wallet, { dollar: "USDC" }) }, { maxUsdtPerOrder: 6_000_000n, maxUsdtPerRun: 6_000_000n, settleBlocks: 5n });
+  const r = await exec.payOrder(order("po_usdc", GHS(35)));
+  assert.equal(r.payment.state, "PAID");
+  assert.equal(supplierGhs(chain), GHS(35));
+  assert.equal(chain.balances.USDT.get(WALLET.toLowerCase()) ?? 0n, 0n, "no USD₮ involved");
+  const swapCalls = wallet.calls.find((c) => c.label.startsWith("Mento"))!.calls;
+  assert.equal(swapCalls[0]!.to, TOKENS.USDC.address, "approves USDC, not USD₮");
+  const report = await reconcile(ledger, chain, WALLET, "celo_test01", { fromBlock: 0n, dollar: "USDC" });
+  assert.deepEqual(report.findings.filter((f) => f.level !== "ok"), []);
+  for (const b of report.balances) assert.equal(b.ledger, b.chain, b.currency);
+  assert.ok(ledger.balance(ACCOUNTS.networkFees, "USDC") > 0n, "relay fees booked in USDC");
+});
+
+test("USDC permissions: approve and transfer USDC with a USDC cap; Textile stays off even with a cNGN cap", () => {
+  const p = restockPermissions({ usdtPerDay: 6_000_000n, ghsPerDay: GHS(60), cngnPerDay: 1n, dollar: "USDC" });
+  const targets = p.calls.map((c) => c.to.toLowerCase());
+  assert.ok(targets.includes(TOKENS.USDC.address.toLowerCase()));
+  assert.ok(!targets.includes(TOKENS.USDT.address.toLowerCase()));
+  assert.ok(!targets.includes(CONTRACTS.textileReactor.toLowerCase()));
+  assert.deepEqual(p.spend.map((s) => s.token), [TOKENS.USDC.address, TOKENS.GHSm.address]);
 });

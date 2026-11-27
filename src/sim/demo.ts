@@ -31,10 +31,10 @@ export type DemoInput = {
   scenario: Scenario;
   /** Units on hand per SKU, to let people change the stock picture. */
   stock?: Record<string, number>;
-  /** Local guards, whole USD₮. */
+  /** Local guards, whole USDC. */
   maxUsdtPerOrder?: number;
   maxUsdtPerRun?: number;
-  /** Cedis per USD₮ to price the simulated swap with (the web route passes Mento's live quote). */
+  /** Cedis per USDC to price the simulated swap with (the web route passes Mento's live quote). */
   ghsPerUsd?: number;
   attributionCode: string;
 };
@@ -86,20 +86,21 @@ export async function runDemo(input: DemoInput): Promise<DemoResult> {
     : input.scenario === "revoked" ? { blockOn: { call: 1, code: "call_not_permitted" } }
     : {};
   const wallet = new FakeWallet(chain, fx, script, mento);
+  wallet.dollar = "USDC"; // the pilot holds USDC
   wallet.attributionInput = attributionInput(input.attributionCode);
 
   const ledger = new Ledger(":memory:");
   try {
-    const funding = 100_000_000n; // 100 USD₮ the owner put in the wallet
-    chain.mint("USDT", WALLET, funding);
-    say("owner", `Owner funded the agent wallet with ${atomicToWhole(funding, 6)} USD₮ (simulated).`);
+    const funding = 100_000_000n; // 100 USDC the owner put in the wallet
+    chain.mint("USDC", WALLET, funding);
+    say("owner", `Owner funded the agent wallet with ${atomicToWhole(funding, 6)} USDC (simulated).`);
 
     const snapshot = demoSnapshot(input.stock);
     const orders = planRestock(snapshot, { coverDays: 14, day: new Date().toISOString().slice(0, 10) });
     if (!orders.length) say("plan", "Nothing is at or below its reorder point, so there is nothing to order.");
     for (const o of orders) say("plan", `Planned ${o.id}: ${o.lines.length} line(s) from ${o.supplier.name}, total ${fmt(o.total, o.supplier.currency)}.`);
 
-    const exec = new PaymentExecutor(ledger, wallet, { GHSm: new MentoRail(mento, wallet), cNGN: fx.asRail() }, {
+    const exec = new PaymentExecutor(ledger, wallet, { GHSm: new MentoRail(mento, wallet, { dollar: "USDC" }), cNGN: fx.asRail() }, {
       maxUsdtPerOrder: BigInt(Math.round((input.maxUsdtPerOrder ?? 60) * 1e6)),
       maxUsdtPerRun: BigInt(Math.round((input.maxUsdtPerRun ?? 100) * 1e6)),
       settleBlocks: 5n,
@@ -146,7 +147,7 @@ export async function runDemo(input: DemoInput): Promise<DemoResult> {
       }
     }
 
-    const report = await reconcile(ledger, chain, WALLET, input.attributionCode, { fromBlock: 0n });
+    const report = await reconcile(ledger, chain, WALLET, input.attributionCode, { fromBlock: 0n, dollar: "USDC" });
     say("log", `Reconciled: ${report.findings.filter((f) => f.level === "error").length} error(s), ${report.findings.filter((f) => f.level === "warn").length} warning(s).`);
 
     return {
@@ -164,7 +165,7 @@ export async function runDemo(input: DemoInput): Promise<DemoResult> {
         order: p.purchaseOrderId,
         state: p.state,
         amount: fmt(p.amount, p.currency),
-        usdtSpent: p.usdtSpent === null ? null : fmt(p.usdtSpent, "USDT"),
+        usdtSpent: p.usdtSpent === null ? null : fmt(p.usdtSpent, "USDC"),
         swapTx: p.swapTx,
         payTx: p.payTx,
         error: p.error,
@@ -192,7 +193,7 @@ function attributionInput(code: string): Hex {
 
 function fmt(v: bigint, t: keyof typeof TOKENS): string {
   const n = Number(atomicToWhole(v, TOKENS[t].decimals));
-  return `${n.toLocaleString("en-US", { maximumFractionDigits: t === "USDT" ? 6 : 2 })} ${t === "USDT" ? "USD₮" : t}`;
+  return `${n.toLocaleString("en-US", { maximumFractionDigits: t === "USDT" || t === "USDC" ? 6 : 2 })} ${t === "USDT" ? "USD₮" : t}`;
 }
 
 export { ACCOUNTS };

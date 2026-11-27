@@ -1,9 +1,9 @@
 // Reconciliation: does our ledger agree with the chain?
 //
-// 1. Read every USD₮ and cNGN Transfer into or out of the wallet since the start block.
+// 1. Read every dollar-stablecoin (USDC or USD₮), GHSm and cNGN Transfer into or out of the wallet since the start block.
 // 2. Classify each one:
 //      - part of a recorded swap or supplier payment            -> matched to the booking
-//      - our own tx, USD₮ out that isn't the swap itself         -> relay fee, booked to network fees
+//      - our own tx, dollars out that aren't the swap itself      -> relay fee, booked to network fees
 //      - coming in from outside                                  -> owner funding, booked
 //      - going out in a transaction we never sent                -> UNEXPLAINED, booked to suspense and flagged
 // 3. Check each PAID payment's transfer: right token, right supplier, exact amount, our attribution tag.
@@ -15,7 +15,7 @@ import { ACCOUNTS, type Currency, type Ledger } from "../ledger/ledger.ts";
 import { TRANSFER_EVENT } from "../wallet/altana.ts";
 
 /** Every token the agent can hold or pay with. */
-export const TRACKED = ["USDT", "GHSm", "cNGN"] as const;
+export const TRACKED = ["USDT", "USDC", "GHSm", "cNGN"] as const;
 
 export type Finding = { level: "ok" | "warn" | "error"; message: string };
 
@@ -88,7 +88,8 @@ export function hasAttribution(input: Hex, code: string): boolean {
   return false;
 }
 
-export async function reconcile(ledger: Ledger, chain: ChainReader, wallet: Address, attributionCode: string, opts: { fromBlock?: bigint } = {}): Promise<ReconcileReport> {
+export async function reconcile(ledger: Ledger, chain: ChainReader, wallet: Address, attributionCode: string, opts: { fromBlock?: bigint; dollar?: "USDT" | "USDC" } = {}): Promise<ReconcileReport> {
+  const dollar = opts.dollar ?? "USDT";
   const findings: Finding[] = [];
   const startMeta = ledger.getMeta("reconcile_start_block");
   const fromBlock = opts.fromBlock ?? (startMeta ? BigInt(startMeta) : null);
@@ -113,7 +114,7 @@ export async function reconcile(ledger: Ledger, chain: ChainReader, wallet: Addr
     return true;
   });
 
-  // Group USD₮ fee transfers by tx so each tx's fees book once.
+  // Group dollar fee transfers by tx so each tx's fees book once.
   const feesByTx = new Map<string, bigint>();
   const swapOut = new Map<string, bigint>();
   for (const l of unique) {
@@ -124,15 +125,15 @@ export async function reconcile(ledger: Ledger, chain: ChainReader, wallet: Addr
     const swap = swapByTx.get(tx);
     const pay = payByTx.get(tx);
 
-    if (swap && out && l.token === "USDT") {
-      // The swap's USD₮ can leave in several pieces (one per maker) plus the relay fee. Sorted out below.
+    if (swap && out && l.token === dollar) {
+      // The swap's dollars can leave in several pieces (one per maker) plus the relay fee. Sorted out below.
       swapOut.set(tx, (swapOut.get(tx) ?? 0n) + l.value);
       continue;
     }
     if (swap && inn && l.token === swap.currency) continue; // the swap's cNGN leg
     if (pay && out && l.token === pay.currency && l.to.toLowerCase() === pay.supplierAddress.toLowerCase() && l.value === pay.amount) continue; // the supplier payment
 
-    if (out && ourTxs.has(tx) && l.token === "USDT") {
+    if (out && ourTxs.has(tx) && l.token === dollar) {
       feesByTx.set(tx, (feesByTx.get(tx) ?? 0n) + l.value);
       continue;
     }
@@ -171,7 +172,7 @@ export async function reconcile(ledger: Ledger, chain: ChainReader, wallet: Addr
   for (const [tx, total] of swapOut) {
     const booked = swapByTx.get(tx)!.usdtSpent ?? 0n;
     if (total < booked) {
-      findings.push({ level: "error", message: `Swap tx ${tx}: only ${fmt(total, "USDT")} left the wallet but the ledger booked ${fmt(booked, "USDT")}` });
+      findings.push({ level: "error", message: `Swap tx ${tx}: only ${fmt(total, dollar)} left the wallet but the ledger booked ${fmt(booked, dollar)}` });
     } else if (total > booked) {
       feesByTx.set(tx, (feesByTx.get(tx) ?? 0n) + (total - booked)); // the rest is the relay's fee
     }
@@ -184,11 +185,11 @@ export async function reconcile(ledger: Ledger, chain: ChainReader, wallet: Addr
         txHash: tx,
         memo: ourTxs.get(tx)?.purpose,
         postings: [
-          { account: ACCOUNTS.wallet, currency: "USDT", amount: -fee },
-          { account: ACCOUNTS.networkFees, currency: "USDT", amount: fee },
+          { account: ACCOUNTS.wallet, currency: dollar, amount: -fee },
+          { account: ACCOUNTS.networkFees, currency: dollar, amount: fee },
         ],
       });
-      findings.push({ level: "ok", message: `Booked relay fee ${fmt(fee, "USDT")} for ${ourTxs.get(tx)?.purpose} tx ${short(tx)}` });
+      findings.push({ level: "ok", message: `Booked relay fee ${fmt(fee, dollar)} for ${ourTxs.get(tx)?.purpose} tx ${short(tx)}` });
     }
   }
 

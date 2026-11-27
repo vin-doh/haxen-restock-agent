@@ -1,10 +1,10 @@
-// Mento rail: USD₮ -> GHSm (Ghana cedi) through Mento's Router on Celo.
+// Mento rail: a dollar stablecoin (USD₮ or USDC) -> GHSm (Ghana cedi) through Mento's Router on Celo.
 //
 // Mento swaps are exact-input. To pay an exact cedi invoice, the rail finds the smallest
-// USD₮ input whose minimum output (after the slippage allowance) still covers the invoice.
+// dollar input whose minimum output (after the slippage allowance) still covers the invoice.
 // Any small surplus of cedis stays in the wallet and is booked, so the ledger still matches the chain.
 import { encodeFunctionData, erc20Abi, type Address, type Hex } from "viem";
-import { CONTRACTS, TOKENS } from "../config.ts";
+import { CONTRACTS, TOKENS, type Dollar } from "../config.ts";
 import { type FxPlan, type FxRail, NoRouteError, type SwapRecovery } from "./rail.ts";
 
 /** What the rail needs from Mento. The real one wraps @mento-protocol/mento-sdk; tests use a simulator. */
@@ -24,14 +24,17 @@ export interface ChainLookup {
 
 export class MentoRail implements FxRail {
   readonly name = "mento";
-  readonly knownTargets: ReadonlySet<string> = new Set([CONTRACTS.mentoRouter.toLowerCase(), TOKENS.USDT.address.toLowerCase()]);
+  readonly knownTargets: ReadonlySet<string>;
+  readonly dollar: Dollar;
   private readonly quoter: MentoQuoter;
   private readonly chain: ChainLookup;
   private readonly slippagePct: number;
   private readonly now: () => number;
   private seq = 0;
 
-  constructor(quoter: MentoQuoter, chain: ChainLookup, opts: { slippagePct?: number; now?: () => number } = {}) {
+  constructor(quoter: MentoQuoter, chain: ChainLookup, opts: { slippagePct?: number; now?: () => number; dollar?: Dollar } = {}) {
+    this.dollar = opts.dollar ?? "USDT";
+    this.knownTargets = new Set([CONTRACTS.mentoRouter.toLowerCase(), TOKENS[this.dollar].address.toLowerCase()]);
     this.quoter = quoter;
     this.chain = chain;
     this.slippagePct = opts.slippagePct ?? 0.5;
@@ -39,14 +42,14 @@ export class MentoRail implements FxRail {
   }
 
   async planExactOut(p: { taker: Address; buyToken: Address; buyAmount: bigint }): Promise<FxPlan> {
-    const usdt = TOKENS.USDT.address;
+    const usdt = TOKENS[this.dollar].address;
     // Price a round amount first to learn the rate, then size the input from it.
-    const probeIn = 10n * 10n ** BigInt(TOKENS.USDT.decimals);
+    const probeIn = 10n * 10n ** BigInt(TOKENS[this.dollar].decimals);
     let probeOut: bigint;
     try {
       probeOut = await this.quoter.amountOut(usdt, p.buyToken, probeIn);
     } catch (e) {
-      throw new NoRouteError(`Mento has no USD₮ route to ${p.buyToken}: ${(e as Error).message}`);
+      throw new NoRouteError(`Mento has no ${this.dollar} route to ${p.buyToken}: ${(e as Error).message}`);
     }
     if (probeOut <= 0n) throw new NoRouteError("Mento quoted zero output");
 
@@ -102,9 +105,9 @@ export class MentoRail implements FxRail {
 
   async recover(p: { buyToken: Address; minOut: bigint; usdtIn: bigint; fromBlock: bigint }): Promise<SwapRecovery> {
     // A cedi deposit from the owner could also arrive. Only a transaction that also spent exactly
-    // this swap's USD₮ is the swap.
+    // this swap's dollars is the swap.
     for (const tx of await this.chain.incomingTxs(p.buyToken, p.minOut, p.fromBlock)) {
-      if ((await this.chain.sent(TOKENS.USDT.address, tx)) >= p.usdtIn) {
+      if ((await this.chain.sent(TOKENS[this.dollar].address, tx)) >= p.usdtIn) {
         return { status: "filled", txHash: tx, usdtIn: p.usdtIn, out: await this.chain.received(p.buyToken, tx) };
       }
     }

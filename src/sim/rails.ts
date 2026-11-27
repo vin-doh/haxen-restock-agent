@@ -30,7 +30,7 @@ type Log = { token: TokenSymbol; txHash: Hex; logIndex: number; from: Address; t
 export class FakeChain implements ChainReader {
   block = 100n;
   logs: Log[] = [];
-  balances: Record<TokenSymbol, Map<string, bigint>> = { USDT: new Map(), cNGN: new Map(), GHSm: new Map() };
+  balances: Record<TokenSymbol, Map<string, bigint>> = { USDT: new Map(), USDC: new Map(), cNGN: new Map(), GHSm: new Map() };
   inputs = new Map<string, Hex>();
   failed = new Set<string>();
   private n = 1;
@@ -91,7 +91,9 @@ export class FakeWallet implements AgentWallet {
   private readonly fx: FakeTextile;
   private readonly mento: FakeMento | null;
   script: WalletScript;
-  fee = 10_000n; // 0.01 USD₮ relay fee per tx
+  fee = 10_000n; // 0.01 relay fee per tx, in the dollar token
+  /** The dollar token the wallet pays fees in (and Mento swaps from). */
+  dollar: TokenSymbol = "USDT";
   attributionInput: Hex = `0x${"ab".repeat(4)}${Buffer.from("altana,celo_test01").toString("hex")}12${"00"}80218021802180218021802180218021` as Hex;
 
   constructor(chain: FakeChain, fx: FakeTextile, script: WalletScript = {}, mento: FakeMento | null = null) {
@@ -117,14 +119,14 @@ export class FakeWallet implements AgentWallet {
       } else if (c.to.toLowerCase() === CONTRACTS.mentoRouter.toLowerCase()) {
         const swap = this.mento?.byData.get(c.data);
         if (!swap) throw new Error("swap data not from a known Mento quote");
-        this.chain.move("USDT", WALLET, POOL, swap.amountIn, tx);
+        this.chain.move(symbolFor(swap.tokenIn), WALLET, POOL, swap.amountIn, tx);
         this.chain.move(symbolFor(swap.tokenOut), POOL, WALLET, swap.expectedOut, tx);
       } else {
         const d = decodeFunctionData({ abi: erc20Abi, data: c.data });
         if (d.functionName === "transfer") this.chain.move(symbolFor(c.to), WALLET, d.args[0] as Address, d.args[1] as bigint, tx);
       }
     }
-    this.chain.move("USDT", WALLET, RELAY, this.fee, tx);
+    this.chain.move(this.dollar, WALLET, RELAY, this.fee, tx);
     this.chain.inputs.set(tx.toLowerCase(), this.attributionInput);
     this.chain.block++;
     this.calls.push({ label, calls, tx });
@@ -161,7 +163,7 @@ export class FakeMento implements MentoQuoter {
   ghsPerUsd = 11.85;
   /** Route cost in basis points. Set to 0 when ghsPerUsd is already an all-in rate from a live quote. */
   costBps = 100n;
-  byData = new Map<string, { amountIn: bigint; tokenOut: Address; expectedOut: bigint }>();
+  byData = new Map<string, { amountIn: bigint; tokenIn: Address; tokenOut: Address; expectedOut: bigint }>();
   routeAvailable = true;
   routerTarget: Address = CONTRACTS.mentoRouter;
   private n = 0;
@@ -176,7 +178,7 @@ export class FakeMento implements MentoQuoter {
     const expectedOut = await this.amountOut(p.tokenIn, p.tokenOut, p.amountIn);
     const amountOutMin = (expectedOut * BigInt(Math.round((100 - p.slippagePct) * 100))) / 10_000n;
     const data = `0x3375aa2a${keccak256(toHex(`mento-sim:${this.n++}`)).slice(2)}` as Hex;
-    this.byData.set(data, { amountIn: p.amountIn, tokenOut: p.tokenOut, expectedOut });
+    this.byData.set(data, { amountIn: p.amountIn, tokenIn: p.tokenIn, tokenOut: p.tokenOut, expectedOut });
     return { to: this.routerTarget, data, amountOutMin, expectedOut };
   }
 }

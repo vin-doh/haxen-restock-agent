@@ -10,7 +10,13 @@ const PATTERNS: Array<[string, RegExp]> = [
   ["PEM private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
 ];
 // Public 32-byte values that are allowed (event topics, the ERC-8021 marker, etc.).
-const ALLOWED = [/0x80218021802180218021802180218021/i, /ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef/i];
+// They are removed from a line before it is checked, so a real key on the same line is still caught.
+const ALLOWED = [
+  /0x80218021802180218021802180218021/gi,
+  /ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef/gi,
+  // Transaction links on block explorers are public.
+  /(?:celoscan\.io|celo\.blockscout\.com)\/tx\/0x[0-9a-fA-F]{64}/gi,
+];
 
 const all = process.argv.includes("--all");
 const files = execFileSync("git", all ? ["ls-files"] : ["diff", "--cached", "--name-only", "--diff-filter=ACM"], { encoding: "utf8" })
@@ -23,8 +29,8 @@ for (const file of files) {
   let text: string;
   try { text = readFileSync(file, "utf8"); } catch { continue; }
   text.split("\n").forEach((line, i) => {
-    if (ALLOWED.some((re) => re.test(line))) return;
-    for (const [name, re] of PATTERNS) if (re.test(line)) hits.push(`${file}:${i + 1}: looks like a ${name}`);
+    const scrubbed = ALLOWED.reduce((l, re) => l.replace(re, ""), line);
+    for (const [name, re] of PATTERNS) if (re.test(scrubbed)) hits.push(`${file}:${i + 1}: looks like a ${name}`);
   });
 }
 if (hits.length) {

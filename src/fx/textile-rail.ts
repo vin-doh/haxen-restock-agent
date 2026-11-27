@@ -9,6 +9,7 @@ type TextileLike = Pick<TextileClient, "firmQuoteForExactOutput" | "msLeft" | "s
 
 export class TextileRail implements FxRail {
   readonly name = "textile";
+  readonly dollar = "USDT" as const; // Textile's corridors are quoted against USD₮
   readonly knownTargets: ReadonlySet<string> = new Set([
     CONTRACTS.textileReactor.toLowerCase(),
     CONTRACTS.textileVaultExecutor.toLowerCase(),

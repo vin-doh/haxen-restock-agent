@@ -1,6 +1,6 @@
-// An FX rail turns USD₮ into the stablecoin a supplier is paid in.
+// An FX rail turns the agent's dollar stablecoin (USD₮ or USDC) into the stablecoin a supplier is paid in.
 // The executor doesn't care which venue it is; it needs these guarantees:
-//  - at least the owed amount arrives (minOut >= owed), and the USD₮ leaving the wallet is known exactly
+//  - at least the owed amount arrives (minOut >= owed), and the dollars leaving the wallet are known exactly
 //  - every contract the swap touches is one the rail knows (checked before sending)
 //  - after a crash, the rail can say whether the swap landed, by asking the venue or the chain
 import type { Address, Hex } from "viem";
@@ -12,7 +12,7 @@ export type FxPlan = {
   ref: string;
   /** Textile's claim token (needed to ask about the RFQ later). Null for Mento. */
   claim: string | null;
-  /** Exact USD₮ that leaves the wallet for the swap. */
+  /** Exact amount of the dollar token that leaves the wallet for the swap. */
   usdtIn: bigint;
   /** At least this much of the buy token arrives. Always >= the amount owed. */
   minOut: bigint;
@@ -32,6 +32,8 @@ export type SwapRecovery =
 
 export interface FxRail {
   readonly name: string;
+  /** The dollar token this rail sells. */
+  readonly dollar: "USDT" | "USDC";
   /** Contracts this rail's transactions may call. */
   readonly knownTargets: ReadonlySet<string>;
   planExactOut(p: { taker: Address; buyToken: Address; buyAmount: bigint }): Promise<FxPlan>;

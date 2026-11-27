@@ -6,18 +6,25 @@ export const CELO_CHAIN_ID = 42220;
 
 export const TOKENS = {
   USDT: { symbol: "USDT", address: "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e" as Address, decimals: 6 },
+  /** Circle's native USDC on Celo. Checked: Altana accepts it for fees; Mento routes USDC -> USDm -> GHSm. */
+  USDC: { symbol: "USDC", address: "0xcebA9300f2b948710d2653dD7B07f33A8B32118C" as Address, decimals: 6 },
   cNGN: { symbol: "cNGN", address: "0xF6829D7393dAe24509eb1E52eE8e572e2E271a4f" as Address, decimals: 6 },
   /** Mento Ghanaian Cedi (formerly cGHS). Checked onchain: symbol GHSm, 18 decimals. */
   GHSm: { symbol: "GHSm", address: "0xfAeA5F3404bbA20D3cc2f8C4B0A888F55a3c7313" as Address, decimals: 18 },
 } as const;
 export type TokenSymbol = keyof typeof TOKENS;
 
+/** The dollar stablecoin the agent holds, swaps from and pays fees in. */
+export type Dollar = "USDT" | "USDC";
+export const DOLLARS: readonly Dollar[] = ["USDT", "USDC"];
+export const dollarLabel = (d: Dollar) => (d === "USDT" ? "USD₮" : "USDC");
+
 export const CONTRACTS = {
   /** Textile FX settlement contract. Swaps are sent here; USD₮ is approved to the spender each quote names. */
   textileReactor: "0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3" as Address,
   /** Textile settlement path used when a quote fills from an Operator Vault. */
   textileVaultExecutor: "0x01b006d5c687bde182aa36F542f1f014144742e2" as Address,
-  /** Mento v3 Router (docs.mento.org deployments). USD₮ -> USDm -> GHSm swaps go through it. */
+  /** Mento v3 Router (docs.mento.org deployments). USD₮ or USDC -> USDm -> GHSm swaps go through it. */
   mentoRouter: "0x4861840C2EfB2b98312B0aE34d86fD73E8f9B6f6" as Address,
   /** ERC-8004 Identity Registry on Celo mainnet. */
   erc8004Identity: "0x8004A169FB4a3325136EB29fA0ceB6D2e539a432" as Address,
@@ -31,7 +38,9 @@ export type Settings = {
   inventorySource: "sample" | "haxenmed";
   haxenmedUrl?: string;
   haxenmedApiKey?: string;
-  /** Local guards, in USD₮ atomic units. The onchain session cap is the hard limit; these stop the agent earlier. */
+  /** The dollar stablecoin the agent uses (DOLLAR=USDC or USDT). */
+  dollar: Dollar;
+  /** Local guards, in the dollar token's atomic units. The onchain session cap is the hard limit; these stop the agent earlier. */
   maxUsdtPerOrder: bigint;
   maxUsdtPerRun: bigint;
   dbPath: string;
@@ -51,11 +60,18 @@ export function readSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     inventorySource: source,
     haxenmedUrl: env.HAXENMED_URL || undefined,
     haxenmedApiKey: env.HAXENMED_API_KEY || undefined,
-    maxUsdtPerOrder: wholeToAtomic(env.MAX_USDT_PER_ORDER ?? "25", TOKENS.USDT.decimals),
-    maxUsdtPerRun: wholeToAtomic(env.MAX_USDT_PER_RUN ?? "50", TOKENS.USDT.decimals),
+    dollar: readDollar(env.DOLLAR),
+    maxUsdtPerOrder: wholeToAtomic(env.MAX_USDT_PER_ORDER ?? "25", 6),
+    maxUsdtPerRun: wholeToAtomic(env.MAX_USDT_PER_RUN ?? "50", 6),
     dbPath: env.LEDGER_DB ?? "state/ledger.db",
     sessionPath: env.SESSION_FILE ?? "state/session.json",
   };
+}
+
+export function readDollar(v: string | undefined): Dollar {
+  const d = (v ?? "USDT").trim().toUpperCase();
+  if (d !== "USDT" && d !== "USDC") throw new Error(`DOLLAR must be USDC or USDT (got "${v}")`);
+  return d;
 }
 
 export function requireKey(name: "OWNER_PRIVATE_KEY" | "SESSION_PRIVATE_KEY", env: NodeJS.ProcessEnv = process.env): Hex {
