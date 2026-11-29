@@ -1,6 +1,6 @@
 // Owner-side actions. These need OWNER_PRIVATE_KEY and are meant to run on the owner's
 // machine, not where the agent runs.
-import { NATIVE_TOKEN, signerFromPrivateKey, type Session } from "@altananetwork/sdk";
+import { NATIVE_TOKEN, isAltanaError, signerFromPrivateKey, type Session } from "@altananetwork/sdk";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -36,16 +36,32 @@ export async function grantAgentSession(p: {
   const sessionKey = generatePrivateKey();
   // Write the key before granting: if the process dies mid-grant, the key isn't lost.
   setEnvVar(p.envPath ?? ".env", "SESSION_PRIVATE_KEY", sessionKey);
-  const result = await client.grantSession({
-    wallet,
-    signer,
-    permissions: restockPermissions({ usdtPerDay: p.usdtPerDay, ghsPerDay: p.ghsPerDay, cngnPerDay: p.cngnPerDay, dollar: p.dollar }),
-    expiry: Math.floor(Date.now() / 1000) + p.days * 24 * 3600,
-    sessionSigner: signerFromPrivateKey(sessionKey),
-    // The session may pay relay fees only in the dollar token, out of its daily dollar cap.
-    feeToken: TOKENS[p.dollar ?? "USDT"].address,
-    onStatus: (s) => log(`grant: ${s}`),
-  });
+  const grant = () =>
+    client.grantSession({
+      wallet,
+      signer,
+      permissions: restockPermissions({ usdtPerDay: p.usdtPerDay, ghsPerDay: p.ghsPerDay, cngnPerDay: p.cngnPerDay, dollar: p.dollar }),
+      expiry: Math.floor(Date.now() / 1000) + p.days * 24 * 3600,
+      sessionSigner: signerFromPrivateKey(sessionKey),
+      // The session may pay relay fees only in the dollar token, out of its daily dollar cap.
+      feeToken: TOKENS[p.dollar ?? "USDT"].address,
+      onStatus: (s) => log(`grant: ${s}`),
+    });
+  let result: Awaited<ReturnType<typeof grant>>;
+  try {
+    result = await grant();
+  } catch (e) {
+    if (!(isAltanaError(e) && e.code === "wallet_unknown_to_relay")) throw e;
+    // First use: the relay has no record of this wallet yet. Register it (Altana's createWallet:
+    // the owner key signs the wallet's setup off-chain; nothing is sent onchain), then grant once more.
+    log("wallet: not yet known to Altana's relay; registering it (off-chain, no fee)");
+    const created = await client.createWallet({ signer });
+    if (created.address.toLowerCase() !== wallet.address.toLowerCase()) {
+      throw new Error(`Altana registered ${created.address}, expected the owner's address ${wallet.address}; stopping`);
+    }
+    log(`wallet: registered ${created.address}`);
+    result = await grant();
+  }
   if (result.status !== "granted") throw new Error(`Session grant did not confirm (status ${result.status})`);
   saveSession(p.sessionPath, result);
   log(`Session granted in ${result.transactionHash ?? "(bundled)"}; key saved to .env, session to ${p.sessionPath}`);
