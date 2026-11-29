@@ -60,7 +60,7 @@ The tests in `test/` cover each of these against a simulated Mento, wallet and c
 | Dollar token | USDC on Celo (configurable: `DOLLAR=USDC` or `USDT`). The wallet also holds CELO for Altana's key registrations |
 | Conversion | Mento Router, USDC → USDm → GHSm, exact-input swap sized so the minimum output covers the invoice |
 | Wallet | Altana smart agentic wallet (EIP-7702), session key with spend caps, allowlist, expiry |
-| Identity | ERC-8004, registered by the Altana SDK after the wallet's first owner action |
+| Identity | ERC-8004 agent [#10181](https://8004scan.io/agents/celo/10181), registered by the Altana SDK after the wallet's first owner action ([tx](https://celoscan.io/tx/0x540f14d7da1adf3a1969225481201a059649813d808bf6102cf359d79f4a70f4)) |
 | Attribution | ERC-8021 tag on every transaction, our code set via the Altana SDK's `appCode` |
 
 The code also includes a Textile FX rail for suppliers paid in naira (cNGN). It is off unless the owner grants a cNGN cap, and our pilot doesn't use it.
@@ -69,7 +69,7 @@ The code also includes a Textile FX rail for suppliers paid in naira (cNGN). It 
 
 | | Address | Whose |
 |---|---|---|
-| Agent wallet (Altana, EIP-7702) | `0xa97a7C6c3ec143986E739805b5875a1FB0a97909` | **Ours.** Funded with CELO; it sends its first transactions at the first mainnet run |
+| Agent wallet (Altana, EIP-7702) | `0xa97a7C6c3ec143986E739805b5875a1FB0a97909` | **Ours.** Funded with CELO and USDC; session key granted onchain. Its history: [Celoscan](https://celoscan.io/address/0xa97a7C6c3ec143986E739805b5875a1FB0a97909) |
 | Mento Router | `0x4861840C2EfB2b98312B0aE34d86fD73E8f9B6f6` | Mento's, shared. Its transaction history is not ours |
 | GHSm (Mento Ghanaian Cedi) | `0xfAeA5F3404bbA20D3cc2f8C4B0A888F55a3c7313` | Mento's token |
 | USDC | `0xcebA9300f2b948710d2653dD7B07f33A8B32118C` | Circle's token (the agent's dollar) |
@@ -141,7 +141,20 @@ app/                        Next.js web app
 
 ## Status
 
-Built and tested against simulated services (53 tests). The Mento sizing was checked read-only against mainnet: paying GH₵368 needs about 31.5 dollars, with a guaranteed minimum of exactly GH₵368.00. The agent wallet was funded with 40.185 CELO on 27 Nov 2026 ([tx](https://celoscan.io/tx/0x35ae0df4aad51846eac82a3515a146124ef0f1744fce368f6d159a201a2cfee9)) for the key registrations. Not yet run on Celo mainnet: the first live payment, wallet address, ERC-8004 agent id and transaction links will be added here when they exist.
+Built and tested against simulated services (54 tests). The Mento sizing was checked read-only against mainnet: paying GH₵368 needs about 31.5 dollars, with a guaranteed minimum of exactly GH₵368.00.
+
+On Celo mainnet so far:
+
+| Step | Transaction | What it did |
+|---|---|---|
+| Fund (CELO) | [tx](https://celoscan.io/tx/0x35ae0df4aad51846eac82a3515a146124ef0f1744fce368f6d159a201a2cfee9) | 40.185 CELO for Altana's key registrations (block 83896085) |
+| Fund (USDC) | [tx](https://celoscan.io/tx/0x56878ed109a812a40116c0e3bbf9eb6a948aac1b7dd22a2ce4218059435c6588) | 5.943224 USDC for one small order plus fees |
+| Grant the session key | [tx](https://celoscan.io/tx/0x687c6f416d2d016551666412f952b9306bbdd3923ecdf827c540308c94b6765b) | Caps of 6 USDC and GH₵60 a day, allowlist of approve / Mento Router / transfers, expires 13 Dec 2026. Cost about 17.06 CELO net (registration, margin refunded) plus 0.041 USDC relay fee |
+| ERC-8004 identity | [tx](https://celoscan.io/tx/0x540f14d7da1adf3a1969225481201a059649813d808bf6102cf359d79f4a70f4) | Agent [#10181](https://8004scan.io/agents/celo/10181); 0.021 USDC relay fee |
+
+`npm run agent -- reconcile --from-block 83896085` matches the ledger to the chain to the last unit for every token. The owner's two admin transactions are recorded as owner actions, so their fees are booked as network fees, not as unexplained outflows.
+
+Not done yet: the first supplier payment (USDC → GHSm on Mento, then GHSm to the supplier, both carrying our ERC-8021 tag), then a revoke and a refused run. Their transaction links will be added here.
 
 ## License
 

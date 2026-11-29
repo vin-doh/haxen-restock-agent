@@ -37,15 +37,22 @@ export interface ChainReader {
   txSucceeded(hash: Hex): Promise<boolean>;
 }
 
-export function viemChainReader(client: PublicClient, chunk = LOG_RANGE): ChainReader {
+export function viemChainReader(client: PublicClient, chunk = LOG_RANGE, parallel = 6): ChainReader {
   return {
     blockNumber: () => client.getBlockNumber(),
     async transfers(token, wallet, fromBlock, toBlock) {
-      const out: TransferLog[] = [];
+      const queries: Array<{ args: { from?: Address; to?: Address }; fromBlock: bigint; toBlock: bigint }> = [];
       for (let start = fromBlock; start <= toBlock; start += chunk) {
         const end = start + chunk - 1n < toBlock ? start + chunk - 1n : toBlock;
-        for (const args of [{ from: wallet }, { to: wallet }]) {
-          const logs = await client.getLogs({ address: TOKENS[token].address, event: TRANSFER_EVENT, args, fromBlock: start, toBlock: end });
+        for (const args of [{ from: wallet }, { to: wallet }]) queries.push({ args, fromBlock: start, toBlock: end });
+      }
+      // A few RPC calls at a time; results stay in block order.
+      const out: TransferLog[] = [];
+      for (let i = 0; i < queries.length; i += parallel) {
+        const batch = await Promise.all(
+          queries.slice(i, i + parallel).map((q) => client.getLogs({ address: TOKENS[token].address, event: TRANSFER_EVENT, ...q })),
+        );
+        for (const logs of batch) {
           for (const l of logs) {
             out.push({ token, txHash: l.transactionHash!, logIndex: l.logIndex!, from: l.args.from!, to: l.args.to!, value: l.args.value! });
           }

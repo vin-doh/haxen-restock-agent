@@ -5,7 +5,10 @@ import { TRACKED, hasAttribution, viemChainReader } from "../../src/payments/rec
 import { makePublicClient } from "../../src/wallet/altana.ts";
 
 export const metadata: Metadata = { title: "Live on Celo · HaxenMed Restock Agent" };
-export const dynamic = "force-dynamic";
+// The chain scan grows with every block since START_BLOCK, so the page is served from a cache
+// refreshed in the background at most every 5 minutes.
+export const revalidate = 300;
+export const maxDuration = 60;
 
 const CODE = process.env.ATTRIBUTION_CODE || "celo_3175e01fb588";
 
@@ -40,12 +43,19 @@ async function Live({ wallet, agentId, startBlock }: { wallet: Address; agentId?
   try {
     const [usdc, ghs, head] = await Promise.all([chain.balance("USDC", wallet), chain.balance("GHSm", wallet), chain.blockNumber()]);
     const from = startBlock ?? (head > 200_000n ? head - 200_000n : 0n);
-    const logs = (await Promise.all(TRACKED.map((t) => chain.transfers(t, wallet, from, head)))).flat();
+    // The pilot pays in cedis; naira (cNGN) is off unless the owner turns it on, so the page skips it.
+    const tokens = TRACKED.filter((t) => t !== "cNGN" || process.env.SHOW_CNGN === "1");
+    const logs = (await Promise.all(tokens.map((t) => chain.transfers(t, wallet, from, head)))).flat();
     const byTx = new Map<string, typeof logs>();
     for (const l of logs) byTx.set(l.txHash, [...(byTx.get(l.txHash) ?? []), l]);
     const txs = [...byTx.keys()].reverse().slice(0, 25);
     const tagged = new Map<string, boolean>();
     await Promise.all(txs.map(async (h) => tagged.set(h, hasAttribution(await chain.txInput(h as Hex), CODE))));
+    // The tag is on what the agent sends. Deposits are sent by someone else, and the owner's own
+    // setup transactions (grant, revoke, identity) are sent by Altana's relay without it.
+    const ownerTxs = new Set((process.env.OWNER_TXS ?? "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean));
+    const kind = (h: string): "deposit" | "owner" | "agent" =>
+      byTx.get(h)!.every((l) => l.to.toLowerCase() === wallet.toLowerCase()) ? "deposit" : ownerTxs.has(h.toLowerCase()) ? "owner" : "agent";
     content = (
       <>
         <div className="stats">
@@ -70,13 +80,15 @@ async function Live({ wallet, agentId, startBlock }: { wallet: Address; agentId?
           {txs.length === 0 ? (
             <div className="empty">No USDC or cedi transfers yet.</div>
           ) : (
+            <>
             <div className="scroll">
               <table>
-                <thead><tr><th>Transaction</th><th>Movements</th><th>Tagged</th></tr></thead>
+                <thead><tr><th>Transaction</th><th>Sent by</th><th>Movements</th><th>Tagged</th></tr></thead>
                 <tbody>
                   {txs.map((h) => (
                     <tr key={h}>
                       <td><a className="hash" href={`https://celoscan.io/tx/${h}`}>{h.slice(0, 14)}…</a></td>
+                      <td style={{ fontSize: 13 }}>{{ deposit: "deposit", owner: "owner (setup)", agent: "agent" }[kind(h)]}</td>
                       <td>
                         {byTx.get(h)!.map((l, i) => (
                           <div key={i} style={{ fontSize: 13 }}>
@@ -85,12 +97,19 @@ async function Live({ wallet, agentId, startBlock }: { wallet: Address; agentId?
                           </div>
                         ))}
                       </td>
-                      <td>{tagged.get(h) ? <span className="chip ok">yes</span> : <span className="chip">no</span>}</td>
+                      <td>
+                        {tagged.get(h) ? <span className="chip ok">yes</span> : kind(h) === "agent" ? <span className="chip">no</span> : <span style={{ color: "var(--muted)", fontSize: 13 }}>not expected</span>}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 8 }}>
+              The attribution tag goes on every transaction the agent sends. Deposits come from someone else, and the owner's setup
+              transactions (granting or revoking the session key, registering the identity) are sent by Altana without it.
+            </p>
+            </>
           )}
         </div>
       </>

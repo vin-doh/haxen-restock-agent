@@ -16,6 +16,6 @@ Budget: about 35 CELO (Altana key registrations) and 6 USDC (one small order plu
 | 9 | Show the agent stopped: `run --yes` is refused onchain | `npm run agent -- run --yes --inventory …` | refused | free |
 | 10 | Re-grant, so the agent can keep working | `npm run agent -- owner:grant …` (as in step 2) | yes | ~10 CELO registration |
 
-After step 5, set these on Vercel so the Live page shows real activity: `AGENT_WALLET`, `ERC8004_AGENT_ID`, `START_BLOCK`.
+Set these on Vercel so the Live page shows the real wallet: `AGENT_WALLET`, `ERC8004_AGENT_ID`, `START_BLOCK` (83896085), and `OWNER_TXS` (comma-separated hashes of the owner's grant, identity and revoke transactions, so the page labels them as owner setup rather than agent transactions). Add each new grant or revoke hash to `OWNER_TXS` after steps 8 and 10.
 
 The real order file lives in `state/pilot-order.json`, which Git ignores. `data/pilot-order.example.json` shows its shape. The supplier's `payoutAddress` must be the supplier's own Celo wallet. The agent refuses zero and burn addresses.
