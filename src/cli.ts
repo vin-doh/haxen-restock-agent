@@ -9,6 +9,7 @@
 //   owner:revoke               Revoke the agent's session key in one transaction.
 //   owner:identity             Register (or re-register) the agent's ERC-8004 identity.
 //   owner:resume <paymentId>   Put a BLOCKED payment back in line.
+//   owner:note-tx <txHash> [purpose]   Mark a transaction as the owner's own (its fees stop being "unexplained").
 //   telegram:whoami            Setup: list who has messaged your bot (to find your owner chat id).
 //   telegram:test              Send a test message to the owner.
 //   wallet                     Read-only: the wallet address, its CELO, USD₮ and GHSm, and whether it has acted onchain.
@@ -27,7 +28,7 @@ import { existsSync, readFileSync } from "node:fs";
 const SUPPLIER_WALLETS = "state/suppliers.json";
 import { Ledger } from "./ledger/ledger.ts";
 import { PaymentExecutor, resumeBlocked } from "./payments/executor.ts";
-import { reconcile, viemChainReader } from "./payments/reconcile.ts";
+import { explainOwnerTx, reconcile, viemChainReader } from "./payments/reconcile.ts";
 import { planRestock, type PurchaseOrder } from "./planner.ts";
 import { AltanaAgentWallet, makeAltanaClient, makePublicClient } from "./wallet/altana.ts";
 import { loadSession } from "./wallet/session-store.ts";
@@ -224,7 +225,7 @@ async function main(): Promise<void> {
       log(`Dollar token: ${settings.dollar}`);
       const ownerKey = requireKey("OWNER_PRIVATE_KEY");
       log(`Owner wallet: ${privateKeyToAccount(ownerKey).address}`);
-      await grantAgentSession({
+      const granted = await grantAgentSession({
         ownerKey,
         attributionCode: settings.attributionCode,
         usdtPerDay: wholeToAtomic(usdPerDay, 6),
@@ -235,6 +236,18 @@ async function main(): Promise<void> {
         sessionPath: settings.sessionPath,
         log,
       });
+      // Record the owner's own transactions so the reconciler books their fees, not "unexplained".
+      const g = granted as { transactionHash?: string; agentIdentity?: { transactionHash?: string; agentId?: string } };
+      const ownerTxs = [g.transactionHash, g.agentIdentity?.transactionHash].filter(Boolean) as string[];
+      const gl = new Ledger(settings.dbPath);
+      try {
+        for (const h of ownerTxs) gl.recordWalletTx(h, "owner_grant");
+      } finally {
+        gl.close();
+      }
+      const agentId = (granted as { agentIdentity?: { agentId?: string } }).agentIdentity?.agentId;
+      if (agentId) log(`ERC-8004 agent id: ${agentId}  https://8004scan.io/agents/celo/${agentId}`);
+      for (const h of ownerTxs) log(`  https://celoscan.io/tx/${h}`);
       return;
     }
 
@@ -243,6 +256,27 @@ async function main(): Promise<void> {
       const session = loadSession(settings.sessionPath, requireKey("SESSION_PRIVATE_KEY"));
       const r = await revokeAgentSession({ ownerKey, attributionCode: settings.attributionCode, session, dollar: settings.dollar });
       log(`Revoke ${r.status}: ${r.transactionHash ? `https://celoscan.io/tx/${r.transactionHash}` : "(no tx hash)"}`);
+      if (r.transactionHash) {
+        const rl = new Ledger(settings.dbPath);
+        try {
+          rl.recordWalletTx(r.transactionHash, "owner_revoke");
+        } finally {
+          rl.close();
+        }
+      }
+      return;
+    }
+
+    case "owner:note-tx": {
+      // Mark a transaction as the owner's own (e.g. a grant made before this was recorded automatically).
+      if (!arg || !/^0x[0-9a-fA-F]{64}$/.test(arg)) throw new Error("Usage: owner:note-tx <txHash> [purpose]");
+      const purpose = positionals[2] ?? "owner_action";
+      const nl = new Ledger(settings.dbPath);
+      try {
+        for (const n of explainOwnerTx(nl, arg, purpose)) log(n);
+      } finally {
+        nl.close();
+      }
       return;
     }
 

@@ -215,6 +215,20 @@ export class Ledger {
       .sort((a, b) => a.account.localeCompare(b.account) || a.currency.localeCompare(b.currency));
   }
 
+  /** Journal entries booked against one transaction, with their postings. */
+  journalsForTx(txHash: string): Array<{ id: number; kind: string; postings: Posting[] }> {
+    const js = this.db.prepare("SELECT id, kind FROM journal WHERE tx_hash = ? ORDER BY id").all(txHash.toLowerCase()) as Row[];
+    return js.map((j) => ({
+      id: Number(j.id),
+      kind: j.kind as string,
+      postings: (this.db.prepare("SELECT account, currency, amount FROM postings WHERE journal_id = ?").all(Number(j.id)) as Row[]).map((p) => ({
+        account: p.account as string,
+        currency: p.currency as Currency,
+        amount: BigInt(p.amount as string),
+      })),
+    }));
+  }
+
   hasBooking(txHash: string, kind: string): boolean {
     return !!this.db.prepare("SELECT 1 FROM journal WHERE tx_hash = ? AND kind = ?").get(txHash.toLowerCase(), kind);
   }

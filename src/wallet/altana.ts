@@ -107,15 +107,9 @@ export class AltanaAgentWallet implements AgentWallet {
   }
 
   async findTransfer(token: Address, to: Address, amount: bigint, fromBlock: bigint): Promise<Hex | null> {
-    const logs = await this.chain.getLogs({
-      address: token,
-      event: TRANSFER_EVENT,
-      args: { from: this.address, to },
-      fromBlock,
-      toBlock: "latest",
-    });
-    const hit = logs.find((l) => l.args.value === amount);
-    return hit?.transactionHash ?? null;
+    const logs = await transferLogs(this.chain, token, { from: this.address, to }, fromBlock, await this.chain.getBlockNumber());
+    const hit = logs.find((l) => l.value === amount);
+    return hit?.txHash ?? null;
   }
 
   tokenBalance(token: Address): Promise<bigint> {
@@ -131,8 +125,8 @@ export class AltanaAgentWallet implements AgentWallet {
   }
 
   async incomingTxs(token: Address, minAmount: bigint, fromBlock: bigint): Promise<Hex[]> {
-    const logs = await this.chain.getLogs({ address: token, event: TRANSFER_EVENT, args: { to: this.address }, fromBlock, toBlock: "latest" });
-    return [...new Set(logs.filter((l) => (l.args.value ?? 0n) >= minAmount).map((l) => l.transactionHash!))];
+    const logs = await transferLogs(this.chain, token, { to: this.address }, fromBlock, await this.chain.getBlockNumber());
+    return [...new Set(logs.filter((l) => l.value >= minAmount).map((l) => l.txHash))];
   }
 
   private async flow(token: Address, txHash: Hex, dir: "in" | "out"): Promise<bigint> {
@@ -145,6 +139,27 @@ export class AltanaAgentWallet implements AgentWallet {
 }
 
 export const TRANSFER_EVENT = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
+
+/** Celo's public RPC (forno) answers getLogs for at most 5,000 blocks per request; stay under it. */
+export const LOG_RANGE = 4_000n;
+
+/** ERC-20 Transfer logs for one token between two blocks, fetched in RPC-sized pieces. */
+export async function transferLogs(
+  chain: PublicClient,
+  token: Address,
+  args: { from?: Address; to?: Address },
+  fromBlock: bigint,
+  toBlock: bigint,
+  step: bigint = LOG_RANGE,
+): Promise<Array<{ txHash: Hex; logIndex: number; from: Address; to: Address; value: bigint }>> {
+  const out: Array<{ txHash: Hex; logIndex: number; from: Address; to: Address; value: bigint }> = [];
+  for (let start = fromBlock; start <= toBlock; start += step) {
+    const end = start + step - 1n < toBlock ? start + step - 1n : toBlock;
+    const logs = await chain.getLogs({ address: token, event: TRANSFER_EVENT, args, fromBlock: start, toBlock: end });
+    for (const l of logs) out.push({ txHash: l.transactionHash!, logIndex: l.logIndex!, from: l.args.from!, to: l.args.to!, value: l.args.value! });
+  }
+  return out;
+}
 
 export function transferCall(token: Address, to: Address, amount: bigint): Call {
   return { to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [to, amount] }) };

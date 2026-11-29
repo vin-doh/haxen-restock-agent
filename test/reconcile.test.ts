@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Hex } from "viem";
 import { ACCOUNTS, Ledger } from "../src/ledger/ledger.ts";
 import { PaymentExecutor } from "../src/payments/executor.ts";
-import { attributionNeedle, hasAttribution, reconcile } from "../src/payments/reconcile.ts";
+import { attributionNeedle, explainOwnerTx, hasAttribution, reconcile } from "../src/payments/reconcile.ts";
 import { FakeChain, FakeTextile, FakeWallet, SUPPLIER, WALLET } from "../src/sim/rails.ts";
 
 const CODE = "celo_test01";
@@ -73,4 +73,24 @@ test("attribution: finds our code inside Altana's multi-code tag, rejects look-a
   assert.equal(hasAttribution(`0x${tag("altana")}`, "celo_3175e01fb588"), false);
   assert.equal(hasAttribution(`0x${Buffer.from("celo_3175e01fb588").toString("hex")}ffff`, "celo_3175e01fb588"), false);
   assert.equal(attributionNeedle("ab"), "6162020080218021802180218021802180218021");
+});
+
+test("owner:note-tx: an owner's grant fee parked as unexplained moves to network fees, once, and stays explained", async () => {
+  const { chain, ledger } = await paidScenario();
+  const tx = chain.nextHash();
+  chain.move("USDT", WALLET, "0x7777777777777777777777777777777777777777", 41_295n, tx); // a relayed owner action's fee
+  let report = await reconcile(ledger, chain, WALLET, CODE, { fromBlock: 0n });
+  assert.equal(report.findings.filter((f) => f.level === "error").length, 1);
+  assert.equal(ledger.balance(ACCOUNTS.unexplained, "USDT"), 41_295n);
+
+  const fees = ledger.balance(ACCOUNTS.networkFees, "USDT");
+  explainOwnerTx(ledger, tx, "owner_grant");
+  assert.equal(ledger.balance(ACCOUNTS.unexplained, "USDT"), 0n);
+  assert.equal(ledger.balance(ACCOUNTS.networkFees, "USDT"), fees + 41_295n);
+  explainOwnerTx(ledger, tx, "owner_grant"); // twice is harmless
+  assert.equal(ledger.balance(ACCOUNTS.networkFees, "USDT"), fees + 41_295n);
+
+  report = await reconcile(ledger, chain, WALLET, CODE);
+  assert.deepEqual(report.findings.filter((f) => f.level !== "ok"), []);
+  for (const b of report.balances) assert.equal(b.ledger, b.chain, b.currency);
 });

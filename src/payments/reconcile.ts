@@ -12,7 +12,7 @@
 import type { Address, Hex, PublicClient } from "viem";
 import { TOKENS, atomicToWhole, type TokenSymbol } from "../config.ts";
 import { ACCOUNTS, type Currency, type Ledger } from "../ledger/ledger.ts";
-import { TRANSFER_EVENT } from "../wallet/altana.ts";
+import { LOG_RANGE, TRANSFER_EVENT } from "../wallet/altana.ts";
 
 /** Every token the agent can hold or pay with. */
 export const TRACKED = ["USDT", "USDC", "GHSm", "cNGN"] as const;
@@ -37,7 +37,7 @@ export interface ChainReader {
   txSucceeded(hash: Hex): Promise<boolean>;
 }
 
-export function viemChainReader(client: PublicClient, chunk = 20_000n): ChainReader {
+export function viemChainReader(client: PublicClient, chunk = LOG_RANGE): ChainReader {
   return {
     blockNumber: () => client.getBlockNumber(),
     async transfers(token, wallet, fromBlock, toBlock) {
@@ -232,4 +232,32 @@ function fmt(v: bigint, t: TokenSymbol): string {
 }
 function short(tx: string): string {
   return `${tx.slice(0, 10)}…`;
+}
+
+/**
+ * The owner says a transaction was theirs (for example the session grant or a revoke).
+ * Records it as the wallet's own, and if the reconciler had parked its outflows in suspense as
+ * "unexplained", moves them to network fees with a correcting entry. Postings are never edited.
+ * Safe to run twice.
+ */
+export function explainOwnerTx(ledger: Ledger, txHash: string, purpose: string): string[] {
+  ledger.recordWalletTx(txHash, purpose);
+  const notes: string[] = [];
+  if (ledger.hasBooking(txHash, "network_fee")) return [`${txHash.slice(0, 10)}…: already booked as network fees`];
+  const parked = new Map<Currency, bigint>();
+  for (const j of ledger.journalsForTx(txHash)) {
+    if (!j.kind.startsWith("unexplained:")) continue;
+    for (const p of j.postings) if (p.account === ACCOUNTS.unexplained) parked.set(p.currency, (parked.get(p.currency) ?? 0n) + p.amount);
+  }
+  const postings = [...parked].filter(([, v]) => v > 0n).flatMap(([cur, v]) => [
+    { account: ACCOUNTS.networkFees, currency: cur, amount: v },
+    { account: ACCOUNTS.unexplained, currency: cur, amount: -v },
+  ]);
+  if (postings.length) {
+    ledger.book({ kind: "network_fee", txHash, postings, memo: `${purpose} (owner action; reclassified from unexplained)` });
+    for (const [cur, v] of parked) notes.push(`${txHash.slice(0, 10)}…: moved ${fmt(v, cur as TokenSymbol)} from suspense to network fees (${purpose})`);
+  } else {
+    notes.push(`${txHash.slice(0, 10)}…: recorded as ${purpose}; nothing was in suspense`);
+  }
+  return notes;
 }
