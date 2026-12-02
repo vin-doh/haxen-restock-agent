@@ -29,7 +29,9 @@ export function whisperTranscriber(modelPath: string, language = "en", ffmpeg = 
       const args = [
         "-nostdin", "-hide_banner", "-loglevel", "info",
         "-i", "note.oga",
-        "-af", `whisper=model=${modelArg}:language=${language}:destination=heard.txt:format=text`,
+        // queue=60: hear the whole note at once. The default (3 s) cuts words in half at the joins,
+        // which on a real 4-second order turned "5 paracetamol" into "5 paras".
+        "-af", `whisper=model=${modelArg}:language=${language}:queue=60:destination=heard.txt:format=text`,
         "-f", "null", "-",
       ];
       await new Promise<void>((ok, fail) => {

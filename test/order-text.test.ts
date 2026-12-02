@@ -82,6 +82,9 @@ test("speech-to-text spellings: spelled-out letters, misheard words and names", 
   assert.equal(order("8 ORS from Koffi").orders[0]!.supplier.payoutAddress, KOFI, "a near spelling of a supplier name counts");
   assert.equal(order("10 amoxicilin").orders[0]!.lines[0]!.sku, "AMOX-250-CAP");
   assert.equal(parseOrderText("5 aspirin", snap, DAY).kind, "not_understood", "a different word is not stretched to fit");
+  // Small talk around an order is skipped; an unknown item with a number is still asked back.
+  assert.equal(order("Order 8 ORS and 5 paracetamol. That's all, thank you.").orders[0]!.total, GHS("35"));
+  assert.equal(parseOrderText("all that 8 guaras and 5 paras. it come all.", snap, DAY).kind, "not_understood");
 });
 
 test("anything unclear is asked back, never guessed", () => {

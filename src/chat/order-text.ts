@@ -145,6 +145,7 @@ export function parseOrderText(text: string, snap: InventorySnapshot, day: strin
   }
 
   const lines = new Map<string, { item: StockItem; qty: number; asked: string[] }>();
+  let unplaced: string | undefined;
   const parts = body.split(/,|;|&|\+|\band\b|\n/).map((p) => p.trim()).filter(Boolean);
   for (const part of parts) {
     const ws = words(part);
@@ -152,6 +153,12 @@ export function parseOrderText(text: string, snap: InventorySnapshot, day: strin
     const phrase = (q?.rest ?? ws).filter((w) => !FILLER.has(w) && !PACK_WORDS.has(w));
     if (!phrase.length) continue; // e.g. a stray "please"
     const ranked = candidates.map((item) => ({ item, s: score(phrase, item) })).filter((r) => r.s > 0).sort((a, b) => b.s - a.s);
+    // No number and no item: small talk around the order ("that's all", "thank you"). Skip it,
+    // unless nothing else in the message is an order either (then say what wasn't found).
+    if (!ranked.length && !q) {
+      unplaced ??= phrase.join(" ");
+      continue;
+    }
     if (!ranked.length) {
       return { kind: "not_understood", message: `I couldn't find "${phrase.join(" ")}" in your catalogue${supplierHint.length ? " for that supplier" : ""}. I can order: ${candidates.map((i) => i.name).join(", ")}.` };
     }
@@ -167,7 +174,10 @@ export function parseOrderText(text: string, snap: InventorySnapshot, day: strin
     const prev = lines.get(item.sku);
     lines.set(item.sku, { item, qty: (prev?.qty ?? 0) + units, asked: [...(prev?.asked ?? []), part] });
   }
-  if (!lines.size) return { kind: "help" };
+  if (!lines.size) {
+    if (unplaced) return { kind: "not_understood", message: `I couldn't find "${unplaced}" in your catalogue. I can order: ${candidates.map((i) => i.name).join(", ")}.` };
+    return { kind: "help" };
+  }
 
   // Whole cartons only, as the supplier ships them.
   const bySupplier = new Map<string, OrderLine[]>();
