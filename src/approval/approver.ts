@@ -15,16 +15,24 @@ export interface Approver {
   request(order: PurchaseOrder, summary: string): Promise<Decision>;
 }
 
-/** Plain-language summary of an order, used in the approval message. */
+/** Money the way a pharmacist reads it: GH₵20.00, not "20 GHSm". */
+export function money(amount: bigint, currency: PurchaseOrder["supplier"]["currency"]): string {
+  const n = Number(atomicToWhole(amount, TOKENS[currency].decimals));
+  const two = n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return currency === "GHSm" ? `GH₵${two}` : currency === "cNGN" ? `₦${two}` : `$${two}`;
+}
+
+/** Plain-language summary of an order, used in the approval message. No crypto words up front. */
 export function orderSummary(order: PurchaseOrder, pharmacy: string): string {
   const cur = order.supplier.currency;
-  const dec = TOKENS[cur].decimals;
-  const lines = order.lines.map((l) => `• ${l.qty} × ${l.name}: ${atomicToWhole(l.lineTotal, dec)} ${cur}`);
+  const a = order.supplier.payoutAddress;
   return [
-    `${pharmacy}: restock order ${order.id}`,
-    `Supplier: ${order.supplier.name} (${order.supplier.payoutAddress.slice(0, 6)}…${order.supplier.payoutAddress.slice(-4)})`,
-    ...lines,
-    `Total: ${atomicToWhole(order.total, dec)} ${cur}`,
+    `Restock for ${pharmacy}`,
+    `From: ${order.supplier.name}`,
+    ...order.lines.map((l) => `• ${l.qty} × ${l.name}: ${money(l.lineTotal, cur)}`),
+    `Total: ${money(order.total, cur)}`,
+    ``,
+    `Paid to the supplier's wallet ${a.slice(0, 6)}…${a.slice(-4)} · ref ${order.id}`,
   ].join("\n");
 }
 

@@ -53,7 +53,8 @@ test("without --yes, an owner's message is priced and previewed, never sent for 
   await new OrderListener(tg, OWNER, hooks()).handle(text(10, OWNER, "order 8 ORS and 5 paracetamol"));
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.chat_id, OWNER);
-  assert.match(sent[0]!.text, /8 × ORS sachet: 20 GHSm[\s\S]*5 × Paracetamol 500mg strip: 15 GHSm[\s\S]*Total: 35 GHSm/);
+  assert.match(sent[0]!.text, /8 × ORS sachet: GH₵20\.00[\s\S]*5 × Paracetamol 500mg strip: GH₵15\.00[\s\S]*Total: GH₵35\.00/);
+  assert.doesNotMatch(sent[0]!.text.split("\n\n")[0]!, /GHSm|0x/, "no crypto words above the line the pharmacist reads");
   assert.match(sent[0]!.text, /Preview only/);
 });
 
@@ -84,7 +85,7 @@ test("'restock' uses the planner; an unclear message is asked back", async () =>
   const { sent, tg } = fakeTelegram();
   const l = new OrderListener(tg, OWNER, hooks());
   await l.handle(text(10, OWNER, "restock"));
-  assert.match(sent[0]!.text, /Total: 35 GHSm/);
+  assert.match(sent[0]!.text, /Total: GH₵35.00/);
   await l.handle(text(11, OWNER, "order some insulin"));
   assert.match(sent[1]!.text, /couldn't find "insulin"/);
 });
@@ -100,7 +101,7 @@ test("voice notes: off without a model; with one, the note is downloaded, transc
   await new OrderListener(on.tg, OWNER, hooks({ transcribe: async (a) => ((got = a), " Order eight ORS sachets. ") })).handle(voice(10, OWNER));
   assert.deepEqual([...got!], [1, 2, 3]);
   assert.equal(on.sent[0]!.text, '🎙 I heard: "Order eight ORS sachets."');
-  assert.match(on.sent[1]!.text, /8 × ORS sachet: 20 GHSm/);
+  assert.match(on.sent[1]!.text, /8 × ORS sachet: GH₵20.00/);
 });
 
 test("a failure is told to the owner as 'nothing was paid', and the listener keeps going", async () => {

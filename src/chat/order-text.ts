@@ -6,6 +6,7 @@
 import { TOKENS, wholeToAtomic } from "../config.ts";
 import type { InventorySnapshot, StockItem } from "../inventory/source.ts";
 import { orderId, type OrderLine, type PurchaseOrder } from "../planner.ts";
+import { money } from "../approval/approver.ts";
 
 export type ChatRequest =
   | { kind: "help" }
@@ -199,7 +200,11 @@ export function parseOrderText(text: string, snap: InventorySnapshot, day: strin
 
 /** What the bot says to /start or anything it can't place: what it can do, and the catalogue. */
 export function helpText(snap: InventorySnapshot): string {
-  const items = snap.items.map((i) => `• ${i.name} (packs of ${i.packSize}, ${i.unitPrice} each, from ${snap.suppliers.find((s) => s.id === i.supplierId)?.name ?? "?"})`);
+  const items = snap.items.map((i) => {
+    const s = snap.suppliers.find((x) => x.id === i.supplierId);
+    const price = s ? money(wholeToAtomic(i.unitPrice, TOKENS[s.currency].decimals), s.currency) : i.unitPrice;
+    return `• ${i.name}: ${price} each, packs of ${i.packSize}`;
+  });
   const first = snap.items[0];
   const example = first ? `order ${first.packSize * 2} ${first.name}` : "order 8 ORS";
   return [
