@@ -169,10 +169,13 @@ On Celo mainnet so far:
 | ERC-8004 identity | [tx](https://celoscan.io/tx/0x540f14d7da1adf3a1969225481201a059649813d808bf6102cf359d79f4a70f4) | Agent [#10181](https://8004scan.io/agents/celo/10181); 0.021 USDC relay fee |
 | **First pilot order: swap** | [tx](https://celoscan.io/tx/0x04a3153a0ec13391bb94f4cb90ce31f9f087da25ebb79c36d936ef3651d2df6c) | 2 Dec 2026. After Pay was tapped on Telegram (by HaxenTech, which operates the agent for the pharmacy in this pilot): 2.988982 USDC → GH₵35.18 (GHSm) on Mento, minimum out GH₵35.00. **Tagged** |
 | **First pilot order: payment** | [tx](https://celoscan.io/tx/0xa5ad0033afb07ea97723f30495b63606865ae35ea60fc4d82c1412bbe276d616) | GH₵35.00 to the wholesale pharmacy in Sunyani's own wallet, for 8 ORS sachets and 5 paracetamol strips ordered for a community pharmacy in Sunyani. The wholesaler got the order on Telegram with the proof and delivery address. **Tagged** |
+| **Owner switches the agent off** | [tx](https://celoscan.io/tx/0xd85a87b5a94ee50b391fb796a1d6fb99b94e03407f51a9238beec73828bed896) | The owner revoked the session key in one transaction (block 84306159). The wallet no longer holds the key (`accountHasKey` reads false) |
+| **A payment refused** | (none: nothing was sent) | Minutes later an order for 5 paracetamol strips was approved on Telegram. The agent checked the chain, found its key revoked, and stopped before sending anything (logged as "BLOCKED (session_revoked) … nothing was sent"). Since then, Telegram says it in plain words: *"⛔ Not paid: the agent is switched off (its key was revoked). Nothing left the wallet."* |
+| **Switched back on** | [tx](https://celoscan.io/tx/0x82b31c1c7e9a570429053f4c95ef6057d33bf5f9bbc5a59bfbe364d9e9d3cdf4) | A new session key with the same caps, expiring 16 Dec 2026. About 8.61 CELO (key registration) plus 0.0296 USDC |
 
 `npm run agent -- reconcile --from-block 83896085` matches the ledger to the chain to the last unit for every token, finds the pilot payment onchain with our tag, and books both relay fees (0.0196 USDC in total). The owner's two admin transactions are recorded as owner actions, so their fees are booked as network fees, not as unexplained outflows.
 
-Next: a revoke and a refused run (the owner switching the agent off), then a re-grant.
+After the revoke and re-grant, the reconciler books both owner fees and still finds the ledger equal to the chain for every token, with no warnings.
 
 ## License
 
