@@ -207,7 +207,6 @@ export function helpText(snap: InventorySnapshot): string {
     ``,
     `Tell me what you need, typed or as a voice note. For example:`,
     `• "${example}"`,
-    `• "restock" to see what's running low`,
     ``,
     `I'll reply with the priced order. Nothing is paid until you tap ✅ Pay.`,
     ``,
