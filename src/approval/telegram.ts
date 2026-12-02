@@ -73,6 +73,9 @@ export class TelegramClient {
       await new Promise((r) => setTimeout(r, wait * 1000 * this.retryAfterScale));
       return this.call<T>(method, params, timeoutMs, rateRetries + 1);
     }
+    if (!json.ok && res.status === 409) {
+      throw new TelegramError("Another copy of the agent is connected to this bot. Stop the other copy (Ctrl-C in its window) so only one runs.");
+    }
     if (!json.ok) throw new TelegramError(`Telegram ${method}: ${json.description ?? `HTTP ${res.status}`}`);
     return json.result as T;
   }
