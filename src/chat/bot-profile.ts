@@ -7,9 +7,8 @@ import type { TelegramClient } from "../approval/telegram.ts";
 export const BOT_DESCRIPTION = [
   "Your pharmacy's restock assistant.",
   "",
-  "When stock runs low, I send you the order and the price. Tap ✅ Pay and your supplier is paid in cedis. That's all.",
-  "",
-  "Need something else? Just type it or say it, e.g. \"8 ORS and 5 paracetamol\".",
+  "Tell me what you need, typed or as a voice note, e.g. \"8 ORS and 5 paracetamol\".",
+  "I reply with the price. Tap ✅ Pay and your supplier is paid in cedis. That's all.",
 ].join("\n");
 
 /** On the bot's profile and in shared links. Telegram's limit: 120 characters. */
