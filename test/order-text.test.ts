@@ -69,8 +69,19 @@ test('"from <supplier>" limits the items to that supplier', () => {
   assert.equal(r.kind, "not_understood");
   assert.match((r as { message: string }).message, /couldn't find "amoxicillin".*for that supplier/);
   assert.equal(order("10 amoxicillin from Ama").orders[0]!.supplier.payoutAddress, AMA);
-  const unknown = parseOrderText("8 ORS from Yaw", snap, DAY);
-  assert.match((unknown as { message: string }).message, /don't know a supplier called "yaw"/);
+  const unknown = order("8 ORS from Yaw");
+  assert.equal(unknown.orders[0]!.supplier.payoutAddress, KOFI, "the item's own supplier, shown before Pay");
+  assert.match(unknown.notes[0]!, /don't know a supplier called "yaw", so each item goes to the supplier it comes from/);
+});
+
+test("speech-to-text spellings: spelled-out letters, misheard words and names", () => {
+  // What ffmpeg's whisper filter actually heard from a spoken "Order eight O R S and five paracetamol from Kofi".
+  const r = order("Order 8-O-R-S and 5-Parasetimal from COVID. Please.");
+  assert.deepEqual(r.orders[0]!.lines.map((l) => [l.sku, l.qty]), [["ORS-SACHET", 8], ["PCM-500-STRIP", 5]]);
+  assert.match(r.notes[0]!, /don't know a supplier called "covid"/);
+  assert.equal(order("8 ORS from Koffi").orders[0]!.supplier.payoutAddress, KOFI, "a near spelling of a supplier name counts");
+  assert.equal(order("10 amoxicilin").orders[0]!.lines[0]!.sku, "AMOX-250-CAP");
+  assert.equal(parseOrderText("5 aspirin", snap, DAY).kind, "not_understood", "a different word is not stretched to fit");
 });
 
 test("anything unclear is asked back, never guessed", () => {

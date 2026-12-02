@@ -41,14 +41,44 @@ function stem(w: string): string {
 }
 
 function words(s: string): string[] {
-  return s
+  const raw = s
     .toLowerCase()
     .replace(/\b(\d+)\s*x\b/g, "$1 ") // "5x ORS", "5 x ORS"
     .replace(/[^a-z0-9\s-]/g, " ")
     .replace(/-/g, " ")
     .split(/\s+/)
-    .filter(Boolean)
-    .map(stem);
+    .filter(Boolean);
+  // Spelled-out letters, as speech-to-text writes "O-R-S" or "O R S": join them into one word.
+  const joined: string[] = [];
+  for (let i = 0; i < raw.length; ) {
+    let j = i;
+    while (j < raw.length && /^[a-z]$/.test(raw[j]!)) j++;
+    if (j - i >= 2) {
+      joined.push(raw.slice(i, j).join(""));
+      i = j;
+    } else joined.push(raw[i++]!);
+  }
+  return joined.map(stem);
+}
+
+/** Levenshtein distance, for words a transcription spelled differently ("parasetimal"). */
+function editDistance(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0]!;
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j]!;
+      prev[j] = Math.min(up + 1, prev[j - 1]! + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = up;
+    }
+  }
+  return prev[b.length]!;
+}
+
+/** Close enough to be the same word: about 3 letters wrong in 10. Only for words of 5+ letters. */
+function sounds(w: string, target: string): boolean {
+  return w.length >= 5 && target.length >= 5 && editDistance(w, target) <= Math.floor(Math.max(w.length, target.length) * 0.3);
 }
 
 function itemWords(item: StockItem): Set<string> {
@@ -61,7 +91,7 @@ function score(phrase: string[], item: StockItem): number {
   let s = 0;
   for (const w of phrase) {
     if (iw.has(w)) s += 2;
-    else if (w.length >= 4 && [...iw].some((x) => x.startsWith(w))) s += 1;
+    else if (w.length >= 4 && [...iw].some((x) => x.startsWith(w) || sounds(w, x))) s += 1;
   }
   return s;
 }
@@ -100,17 +130,20 @@ export function parseOrderText(text: string, snap: InventorySnapshot, day: strin
     supplierHint = words(from[2]!).filter((w) => !FILLER.has(w));
   }
   const suppliers = new Map(snap.suppliers.map((s) => [s.id, s]));
+  const notes: string[] = [];
   let candidates = snap.items;
   if (supplierHint.length) {
-    const named = snap.suppliers.filter((s) => supplierHint.some((h) => words(s.name).includes(h)));
-    if (!named.length) {
-      return { kind: "not_understood", message: `I don't know a supplier called "${supplierHint.join(" ")}". Your suppliers: ${snap.suppliers.map((s) => s.name).join(", ")}.` };
+    const named = snap.suppliers.filter((s) => supplierHint.some((h) => words(s.name).some((n) => n === h || sounds(h, n))));
+    if (named.length) {
+      const ids = new Set(named.map((s) => s.id));
+      candidates = snap.items.filter((i) => ids.has(i.supplierId));
+    } else {
+      // A misheard or unknown name doesn't block the order: each item goes to the supplier it comes
+      // from, the owner is told, and the order shows the supplier before anything can be paid.
+      notes.push(`I don't know a supplier called "${supplierHint.join(" ")}", so each item goes to the supplier it comes from. Your suppliers: ${snap.suppliers.map((s) => s.name).join(", ")}.`);
     }
-    const ids = new Set(named.map((s) => s.id));
-    candidates = snap.items.filter((i) => ids.has(i.supplierId));
   }
 
-  const notes: string[] = [];
   const lines = new Map<string, { item: StockItem; qty: number; asked: string[] }>();
   const parts = body.split(/,|;|&|\+|\band\b|\n/).map((p) => p.trim()).filter(Boolean);
   for (const part of parts) {
