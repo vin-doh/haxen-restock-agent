@@ -15,10 +15,9 @@ export const BOT_DESCRIPTION = [
 export const BOT_SHORT_DESCRIPTION = "Restock your pharmacy with one tap. Your supplier is paid in cedis.";
 
 /** The "/" menu next to the message box. */
-export const BOT_COMMANDS = [
-  { command: "restock", description: "What's running low today" },
-  { command: "help", description: "How to order, and what I can order" },
-];
+// /restock (plan from stock levels) still works when typed, but isn't advertised: it only
+// means something for a pharmacy whose real stock the agent can read (HaxenMed).
+export const BOT_COMMANDS = [{ command: "help", description: "How to order, and what I can order" }];
 
 export async function setBotProfile(tg: TelegramClient): Promise<void> {
   if (BOT_DESCRIPTION.length > 512 || BOT_SHORT_DESCRIPTION.length > 120) throw new Error("Bot texts are over Telegram's length limits");

@@ -230,7 +230,7 @@ async function main(): Promise<void> {
       const token = process.env.TELEGRAM_BOT_TOKEN;
       if (!token) throw new Error("Put TELEGRAM_BOT_TOKEN in .env first (from @BotFather)");
       await setBotProfile(new TelegramClient(token));
-      log("Bot profile set: welcome text, short description and the /restock and /help menu.");
+      log("Bot profile set: welcome text, short description and the /help menu.");
       return;
     }
 
