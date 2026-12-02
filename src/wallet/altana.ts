@@ -6,8 +6,10 @@
 //  - The AGENT only ever holds the SESSION key. The chain refuses anything outside the grant.
 import {
   CELO,
+  accountHasKey,
   createClient,
   isAltanaError,
+  keyHashForSessionOrKey,
   type Session,
 } from "@altananetwork/sdk";
 import { createPublicClient, encodeFunctionData, erc20Abi, http, parseAbiItem, parseEventLogs, type Address, type Hex, type PublicClient } from "viem";
@@ -77,16 +79,30 @@ export class AltanaAgentWallet implements AgentWallet {
   private readonly chain: PublicClient;
   private readonly dollar: Dollar;
 
-  constructor(session: Session, client: ReturnType<typeof makeAltanaClient>, chain: PublicClient, dollar: Dollar = "USDT") {
+  /** Whether the wallet still holds this session key, read from the chain. */
+  private readonly hasKey: () => Promise<boolean>;
+
+  constructor(session: Session, client: ReturnType<typeof makeAltanaClient>, chain: PublicClient, dollar: Dollar = "USDT", hasKey?: () => Promise<boolean>) {
     this.dollar = dollar;
     this.session = session;
     this.client = client;
     this.chain = chain;
     this.address = session.walletAddress;
+    this.hasKey = hasKey ?? (() => accountHasKey(chain, session.walletAddress, keyHashForSessionOrKey(session)));
   }
 
   async execute(calls: Call[], label: string): Promise<{ txHash: Hex }> {
     if (this.session.expiry * 1000 <= Date.now()) throw new WalletBlockedError("session_expired", "The agent's session key has expired; the owner must grant a new one.");
+    // Altana has no error code of its own for a revoked key, so the agent asks the chain first: if
+    // the wallet no longer holds this session key, stop here. Nothing is sent, and the payment is
+    // BLOCKED (never retried on its own), so a refused order can't be paid later by a new grant.
+    let holdsKey: boolean;
+    try {
+      holdsKey = await this.hasKey();
+    } catch (e) {
+      throw new WalletBlockedError("key_check_failed", `${label}: couldn't confirm the agent's key on Celo (${(e as Error).message}); nothing was sent`);
+    }
+    if (!holdsKey) throw new WalletBlockedError("session_revoked", `${label}: the owner revoked the agent's session key; nothing was sent`);
     try {
       const res = await this.client.execute({
         session: this.session,
