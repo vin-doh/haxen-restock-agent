@@ -5,18 +5,15 @@ import type { TelegramClient } from "../approval/telegram.ts";
 
 /** Shown on the empty chat, above the Start button. Telegram's limit: 512 characters. */
 export const BOT_DESCRIPTION = [
-  "I order stock for your pharmacy and pay your supplier in cedis.",
+  "Your pharmacy's restock assistant.",
   "",
-  "Tap Start, then tell me what you need, typed or as a voice note:",
-  "• \"order 8 ORS and 5 paracetamol\"",
-  "• \"restock\" to see what's running low",
+  "When stock runs low, I send you the order and the price. Tap ✅ Pay and your supplier is paid in cedis. That's all.",
   "",
-  "I reply with the priced order. Nothing is paid until you tap ✅ Pay.",
-  "Only the pharmacy owner's Telegram account can order.",
+  "Need something else? Just type it or say it, e.g. \"8 ORS and 5 paracetamol\".",
 ].join("\n");
 
 /** On the bot's profile and in shared links. Telegram's limit: 120 characters. */
-export const BOT_SHORT_DESCRIPTION = "Order pharmacy stock by message or voice note. Tap Pay and your supplier gets paid in cedis.";
+export const BOT_SHORT_DESCRIPTION = "Restock your pharmacy with one tap. Your supplier is paid in cedis.";
 
 /** The "/" menu next to the message box. */
 export const BOT_COMMANDS = [
