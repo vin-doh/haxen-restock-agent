@@ -122,6 +122,22 @@ test("one dropped connection is retried and the call succeeds; a Telegram error 
   assert.equal(m, 1);
 });
 
+test("'Too Many Requests: retry after N' waits and retries instead of dropping the message", async () => {
+  let n = 0;
+  const limited = (async () => {
+    n++;
+    if (n === 1) return new Response(JSON.stringify({ ok: false, error_code: 429, description: "Too Many Requests: retry after 5", parameters: { retry_after: 5 } }), { status: 429 });
+    return new Response(JSON.stringify({ ok: true, result: { file_path: "voice/1.oga" } }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const r = await new TelegramClient(TOKEN, limited, { retryPauseMs: 1, retryAfterScale: 0.001 }).call<{ file_path: string }>("getFile", {});
+  assert.equal(r.file_path, "voice/1.oga");
+  assert.equal(n, 2);
+  let m = 0;
+  const alwaysLimited = (async () => (m++, new Response(JSON.stringify({ ok: false, description: "Too Many Requests: retry after 5", parameters: { retry_after: 5 } }), { status: 429 }))) as unknown as typeof fetch;
+  await assert.rejects(new TelegramClient(TOKEN, alwaysLimited, { retryPauseMs: 1, retryAfterScale: 0.001 }).call("getFile", {}), /Too Many Requests/);
+  assert.equal(m, 3, "gives up after two waits");
+});
+
 test("decide(): asks once per order; approved and declined are remembered, a timeout asks again", async () => {
   const ledger = new Ledger(":memory:");
   let asked = 0;

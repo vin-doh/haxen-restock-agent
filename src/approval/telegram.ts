@@ -32,8 +32,11 @@ export class TelegramClient {
   private readonly token: string;
   private readonly fetchFn: typeof fetch;
   private readonly retryPauseMs: number;
-  constructor(token: string, fetchFn: typeof fetch = fetch, opts: { retryPauseMs?: number } = {}) {
+  /** 1 in real use; tests shrink Telegram's "retry after" seconds to milliseconds. */
+  private readonly retryAfterScale: number;
+  constructor(token: string, fetchFn: typeof fetch = fetch, opts: { retryPauseMs?: number; retryAfterScale?: number } = {}) {
     this.retryPauseMs = opts.retryPauseMs ?? 2_000;
+    this.retryAfterScale = opts.retryAfterScale ?? 1;
     if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) throw new TelegramError("TELEGRAM_BOT_TOKEN doesn't look like a bot token from @BotFather");
     this.token = token;
     this.fetchFn = fetchFn;
@@ -43,7 +46,7 @@ export class TelegramClient {
    * Calls the Bot API. A network failure (no answer at all) is retried twice with a short pause;
    * an answer from Telegram, even an error, is never retried.
    */
-  async call<T>(method: string, params: Record<string, unknown> = {}, timeoutMs = 20_000): Promise<T> {
+  async call<T>(method: string, params: Record<string, unknown> = {}, timeoutMs = 20_000, rateRetries = 0): Promise<T> {
     let res: Response | undefined;
     let lastNetworkError = "";
     for (let attempt = 0; attempt < 3 && !res; attempt++) {
@@ -62,7 +65,14 @@ export class TelegramClient {
       }
     }
     if (!res) throw new TelegramError(`Telegram ${method} failed after 3 tries: ${lastNetworkError}`);
-    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string };
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string; parameters?: { retry_after?: number } };
+    // "Too Many Requests: retry after N": Telegram says exactly when to try again. Wait and retry
+    // (twice at most, and only for short waits), instead of dropping the owner's message.
+    const wait = json.parameters?.retry_after;
+    if (!json.ok && res.status === 429 && wait !== undefined && wait <= 30 && rateRetries < 2) {
+      await new Promise((r) => setTimeout(r, wait * 1000 * this.retryAfterScale));
+      return this.call<T>(method, params, timeoutMs, rateRetries + 1);
+    }
     if (!json.ok) throw new TelegramError(`Telegram ${method}: ${json.description ?? `HTTP ${res.status}`}`);
     return json.result as T;
   }
