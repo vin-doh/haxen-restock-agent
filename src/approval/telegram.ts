@@ -174,18 +174,27 @@ export class TelegramApprover implements Approver {
           via: this.via,
         };
         await this.tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: decision.decision === "approved" ? "Approved. Paying now." : "Not paid." }).catch(() => {});
-        await this.tg
-          .call("editMessageText", {
-            chat_id: this.ownerId,
-            message_id: sent.message_id,
-            text: `${summary}\n\n${decision.decision === "approved" ? "✅ Approved" : "❌ Declined"} at ${decision.at}`,
-          })
-          .catch(() => {});
+        // "Approved" is not "paid": the message says paying now, and finish() writes the outcome into it.
+        const at = `${decision.at.slice(11, 16)} GMT`;
+        const status = decision.decision === "approved" ? `👍 Approved at ${at}. Paying now…` : `❌ Declined at ${at}: not paid.`;
+        await this.tg.call("editMessageText", { chat_id: this.ownerId, message_id: sent.message_id, text: `${summary}\n\n${status}` }).catch(() => {});
+        if (decision.decision === "approved") this.awaiting.set(order.id, { messageId: sent.message_id, summary, at });
         return decision;
       }
     }
     await this.tg.call("editMessageText", { chat_id: this.ownerId, message_id: sent.message_id, text: `${summary}\n\n⏱ No answer in time: not paid.` }).catch(() => {});
     return { decision: "timeout", at: new Date(this.now()).toISOString(), via: this.via };
+  }
+
+  /** Approved orders whose message still says "Paying now…", by order id. */
+  private readonly awaiting = new Map<string, { messageId: number; summary: string; at: string }>();
+
+  /** Writes the outcome into the approval message, replacing "Paying now…" (best effort). */
+  async finish(orderId: string, outcome: string): Promise<void> {
+    const m = this.awaiting.get(orderId);
+    if (!m) return;
+    this.awaiting.delete(orderId);
+    await this.tg.call("editMessageText", { chat_id: this.ownerId, message_id: m.messageId, text: `${m.summary}\n\n👍 Approved at ${m.at}\n${outcome}` }).catch(() => {});
   }
 
   /** Tells the owner what happened after an approved order (best effort). */

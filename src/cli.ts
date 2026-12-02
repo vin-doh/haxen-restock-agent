@@ -38,6 +38,7 @@ import { planRestock, type PurchaseOrder } from "./planner.ts";
 import { AltanaAgentWallet, makeAltanaClient, makePublicClient } from "./wallet/altana.ts";
 import { loadSession } from "./wallet/session-store.ts";
 import { CliApprover, decide, storedDecision, type Approver } from "./approval/approver.ts";
+import { outcomeLine } from "./approval/outcome.ts";
 import { TelegramApprover, TelegramClient, recentChats } from "./approval/telegram.ts";
 import { grantAgentSession, ownerProofSigner, ownerWallet, revokeAgentSession } from "./wallet/owner.ts";
 import { OrderListener } from "./chat/listen.ts";
@@ -154,8 +155,12 @@ async function openPayer(approver: Approver, haxenmed?: HaxenMedWholesale) {
       const d = storedDecision(ledger, o.id);
       const r = await exec.payOrder(o, d ? `approved by ${d.by ?? "owner"} via ${d.via} at ${d.at}` : undefined);
       log(`${o.id}: ${r.payment.state} ${r.note}`);
-      if ((r.payment.state === "PAID" || r.payment.state === "RECONCILED") && r.payment.payTx) {
-        const lines = [`Paid ${o.id}: https://celoscan.io/tx/${r.payment.payTx}`];
+      // The outcome goes into the approval message itself, so "Approved" never reads as "paid".
+      const outcome = outcomeLine(o, r.payment, ledger.events(r.payment.id).at(-1)?.detail);
+      if (approver instanceof TelegramApprover) await approver.finish(o.id, outcome);
+      if (!((r.payment.state === "PAID" || r.payment.state === "RECONCILED") && r.payment.payTx)) return outcome;
+      {
+        const lines = [`${outcome}\nProof: https://celoscan.io/tx/${r.payment.payTx}`];
         // The supplier gets the order on Telegram: what to deliver, where, and the proof of payment.
         const token = process.env.TELEGRAM_BOT_TOKEN;
         if (token && !haxenmed) lines.push(await notifySupplier(new TelegramClient(token), contacts, o, snap, r.payment.payTx as Hex));
@@ -165,10 +170,8 @@ async function openPayer(approver: Approver, haxenmed?: HaxenMedWholesale) {
         // The wholesaler gets the order in their HaxenMed dashboard, already marked paid.
         const sent = await sendPaidOrder(ledger, haxenmed, o, r.payment.payTx as Hex);
         log(sent);
-        return `${paid}
-${sent}`;
+        return `${paid}\n${sent}`;
       }
-      return `${o.id}: ${r.payment.state}. ${r.note}`;
     },
     close: () => ledger.close(),
   };
