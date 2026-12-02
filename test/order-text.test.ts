@@ -1,0 +1,92 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MAX_QTY, parseOrderText } from "../src/chat/order-text.ts";
+import type { InventorySnapshot } from "../src/inventory/source.ts";
+import { orderId } from "../src/planner.ts";
+
+const KOFI = "0x1111111111111111111111111111111111111111" as const;
+const AMA = "0x2222222222222222222222222222222222222222" as const;
+const snap: InventorySnapshot = {
+  pharmacy: "Pilot Pharmacy, Kumasi",
+  takenAt: "2026-12-02T08:00:00Z",
+  suppliers: [
+    { id: "kofi", name: "Kofi Medical Supplies, Kumasi", country: "GH", currency: "GHSm", payoutAddress: KOFI, leadTimeDays: 2 },
+    { id: "ama", name: "Ama Pharma, Accra", country: "GH", currency: "GHSm", payoutAddress: AMA, leadTimeDays: 3 },
+  ],
+  items: [
+    { sku: "ORS-SACHET", name: "ORS sachet", stock: 2, reorderLevel: 4, dailySales: 0.2, supplierId: "kofi", unitPrice: "2.50", packSize: 4 },
+    { sku: "PCM-500-STRIP", name: "Paracetamol 500mg strip", stock: 1, reorderLevel: 3, dailySales: 0.1, supplierId: "kofi", unitPrice: "3.00", packSize: 5 },
+    { sku: "AMOX-250-CAP", name: "Amoxicillin 250mg capsules", stock: 0, reorderLevel: 2, dailySales: 0.1, supplierId: "ama", unitPrice: "1.20", packSize: 10 },
+  ],
+};
+const DAY = "2026-12-02";
+const GHS = (n: string) => BigInt(Math.round(Number(n) * 100)) * 10n ** 16n;
+
+function order(text: string) {
+  const r = parseOrderText(text, snap, DAY);
+  assert.equal(r.kind, "order", JSON.stringify(r, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+  return r as Extract<typeof r, { kind: "order" }>;
+}
+
+test("a plain message becomes one priced order for the right supplier", () => {
+  const r = order("order 8 ORS and 5 paracetamol");
+  assert.equal(r.orders.length, 1);
+  const o = r.orders[0]!;
+  assert.equal(o.supplier.payoutAddress, KOFI);
+  assert.deepEqual(o.lines.map((l) => [l.sku, l.qty]), [["ORS-SACHET", 8], ["PCM-500-STRIP", 5]]);
+  assert.equal(o.total, GHS("35"));
+  assert.deepEqual(r.notes, []);
+});
+
+test("the same order asked for twice on the same day has the same id, so it can't be paid twice", () => {
+  const a = order("order 8 ORS and 5 paracetamol").orders[0]!;
+  const b = order("5 paracetamol, 8 ors sachets please").orders[0]!;
+  assert.equal(a.id, b.id);
+  assert.equal(a.id, orderId(snap.pharmacy, "kofi", DAY, a.lines));
+});
+
+test("units are rounded up to whole packs, and the owner is told", () => {
+  const r = order("10 ORS");
+  assert.equal(r.orders[0]!.lines[0]!.qty, 12);
+  assert.match(r.notes[0]!, /rounded 10 up to 12 \(packs of 4\)/);
+});
+
+test("cartons, boxes and number words", () => {
+  assert.equal(order("2 cartons of ORS").orders[0]!.lines[0]!.qty, 8);
+  assert.equal(order("a box of amoxicillin").orders[0]!.lines[0]!.qty, 10);
+  assert.equal(order("twenty five paracetamol").orders[0]!.lines[0]!.qty, 25);
+  assert.equal(order("a dozen ORS").orders[0]!.lines[0]!.qty, 12);
+  assert.equal(order("5x ORS").orders[0]!.lines[0]!.qty, 8);
+});
+
+test("items from two suppliers make two orders, each paid to its own supplier", () => {
+  const r = order("8 ORS and 20 amoxicillin");
+  assert.deepEqual(r.orders.map((o) => o.supplier.id).sort(), ["ama", "kofi"]);
+});
+
+test('"from <supplier>" limits the items to that supplier', () => {
+  const r = parseOrderText("10 amoxicillin from Kofi", snap, DAY);
+  assert.equal(r.kind, "not_understood");
+  assert.match((r as { message: string }).message, /couldn't find "amoxicillin".*for that supplier/);
+  assert.equal(order("10 amoxicillin from Ama").orders[0]!.supplier.payoutAddress, AMA);
+  const unknown = parseOrderText("8 ORS from Yaw", snap, DAY);
+  assert.match((unknown as { message: string }).message, /don't know a supplier called "yaw"/);
+});
+
+test("anything unclear is asked back, never guessed", () => {
+  const missingQty = parseOrderText("order ORS", snap, DAY);
+  assert.match((missingQty as { message: string }).message, /How many ORS sachet/);
+  const notInCatalogue = parseOrderText("order 5 insulin", snap, DAY);
+  assert.match((notInCatalogue as { message: string }).message, /couldn't find "insulin".*I can order: ORS sachet/);
+  const tooMany = parseOrderText(`order ${MAX_QTY + 1} ORS`, snap, DAY);
+  assert.match((tooMany as { message: string }).message, /more than one message can order/);
+  assert.equal(parseOrderText("order 0 ORS", snap, DAY).kind, "not_understood");
+});
+
+test("short prefixes match, and plain greetings or 'restock' are understood", () => {
+  assert.equal(order("6 para").orders[0]!.lines[0]!.sku, "PCM-500-STRIP");
+  assert.equal(parseOrderText("/start", snap, DAY).kind, "help");
+  assert.equal(parseOrderText("Restock", snap, DAY).kind, "restock");
+  assert.equal(parseOrderText("what's low?", snap, DAY).kind, "restock");
+  assert.equal(parseOrderText("how are you", snap, DAY).kind, "not_understood", "anything else gets the catalogue back, not a guess");
+});

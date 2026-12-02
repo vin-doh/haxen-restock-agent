@@ -40,11 +40,19 @@ export function planRestock(snapshot: InventorySnapshot, opts: PlanOptions): Pur
     const supplier = suppliers.get(supplierId)!;
     lines.sort((a, b) => a.sku.localeCompare(b.sku));
     const total = lines.reduce((sum, l) => sum + l.lineTotal, 0n);
-    const fingerprint = JSON.stringify([snapshot.pharmacy, supplierId, opts.day, lines.map((l) => [l.sku, l.qty, l.unitPrice])]);
-    const id = `po_${opts.day.replaceAll("-", "")}_${createHash("sha256").update(fingerprint).digest("hex").slice(0, 10)}`;
-    orders.push({ id, supplier, lines, total });
+    orders.push({ id: orderId(snapshot.pharmacy, supplierId, opts.day, lines), supplier, lines, total });
   }
   return orders.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/**
+ * The order id is the idempotency key for payment: the same pharmacy, supplier, day and lines always
+ * give the same id, however the order was made (planned, or asked for in a message).
+ */
+export function orderId(pharmacy: string, supplierId: string, day: string, lines: Array<Pick<OrderLine, "sku" | "qty" | "unitPrice">>): string {
+  const sorted = [...lines].sort((a, b) => a.sku.localeCompare(b.sku));
+  const fingerprint = JSON.stringify([pharmacy, supplierId, day, sorted.map((l) => [l.sku, l.qty, l.unitPrice])]);
+  return `po_${day.replaceAll("-", "")}_${createHash("sha256").update(fingerprint).digest("hex").slice(0, 10)}`;
 }
 
 function lineFor(item: StockItem, supplier: Supplier, coverDays: number): OrderLine | null {

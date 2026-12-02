@@ -10,6 +10,7 @@ Budget: about 35 CELO (Altana key registrations) and 6 USDC (one small order plu
 | 3 | Add the wallet address in the Loops House playground ("Add wallet") | (browser) | no | free |
 | 4 | Preview the real order | `npm run agent -- run --inventory state/pilot-order.json` | no (dry run) | free |
 | 5 | Pay it (after the owner taps Pay on Telegram): Mento swap USDC → GHSm, then GHSm to the supplier | `npm run agent -- run --yes --inventory state/pilot-order.json` | yes | order (~₵35–50, about 3–4.3 USDC) plus relay fees in USDC |
+| 5b | Or order by Telegram message / voice note: start the listener, then send the bot "order 8 ORS and 5 paracetamol" and tap Pay | `npm run agent -- listen --yes --inventory state/pilot-order.json` | yes, after Pay | as step 5 |
 | 6 | Reconcile the ledger against the chain | `npm run agent -- reconcile --from-block 83896085` | read-only | free |
 | 7 | Show the cap: an order above the session's daily USDC cap is refused | raise `MAX_USDT_PER_ORDER` above 6 in `.env`, run `run --yes` with a bigger order | refused before sending | free |
 | 8 | Revoke the session key: the Altana track needs a revoke transaction | `npm run agent -- owner:revoke` | yes | small fee |

@@ -71,6 +71,14 @@ test("a press from anyone else is ignored, and told only the owner can approve",
   assert.ok(calls.some((c) => c.method === "answerCallbackQuery" && /Only the pharmacy owner/.test(c.body.text)));
 });
 
+test("a message from the owner while an order waits is answered with 'answer the order above first'", async () => {
+  const msg = { update_id: 101, message: { chat: { id: OWNER, type: "private" }, text: "order 5 more ORS" } };
+  const { calls, fetchFn } = fakeTelegram((poll, code) => (poll === 0 ? [msg] : poll === 1 ? [press(102, OWNER, `ok:${code}`)] : []));
+  const d = await approver(fetchFn).request(order, "x");
+  assert.equal(d.decision, "approved", "the message didn't count as an answer; the press did");
+  assert.ok(calls.some((c) => c.method === "sendMessage" && /answer the order above first/.test(c.body.text)));
+});
+
 test("an old button (wrong code or another message) can't approve a new order", async () => {
   const { fetchFn } = fakeTelegram((poll) => (poll === 0 ? [press(101, OWNER, "ok:deadbeef0000"), press(102, OWNER, "ok:whatever", 12)] : []));
   const d = await approver(fetchFn, 5_000).request(order, "x");

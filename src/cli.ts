@@ -2,6 +2,8 @@
 //
 //   plan                       Show what the agent would order today. Sends nothing.
 //   run [--yes]                Plan, then pay each order. Without --yes it stops before sending.
+//   listen [--yes]             Take orders from the owner on Telegram, typed or as voice notes. Each order
+//                              still needs the owner's Pay tap. Without --yes it only previews them.
 //   status                     Payments, their history, and the ledger's balances.
 //   reconcile [--from-block N] Match the ledger against the chain and report differences.
 //   owner:grant --usd-per-day N --ghs-per-day N [--cngn-per-day N] [--days N]   Grant the agent its session key
@@ -35,6 +37,8 @@ import { loadSession } from "./wallet/session-store.ts";
 import { CliApprover, decide, storedDecision, type Approver } from "./approval/approver.ts";
 import { TelegramApprover, TelegramClient, recentChats } from "./approval/telegram.ts";
 import { grantAgentSession, ownerProofSigner, ownerWallet, revokeAgentSession } from "./wallet/owner.ts";
+import { OrderListener } from "./chat/listen.ts";
+import { whisperTranscriber } from "./chat/voice.ts";
 
 loadDotEnv();
 const settings = readSettings();
@@ -79,6 +83,62 @@ function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/**
+ * Opens the wallet, the FX rails and the ledger, finishes anything an earlier run left half-done,
+ * and returns settle(): ask the owner about a new order, then pay it only if approved.
+ * Used by `run --yes` and `listen --yes`, so both follow exactly the same rules.
+ */
+async function openPayer(approver: Approver) {
+  const ledger = new Ledger(settings.dbPath);
+  let exec: PaymentExecutor;
+  try {
+    const session = loadSession(settings.sessionPath, requireKey("SESSION_PRIVATE_KEY"));
+    const wallet = new AltanaAgentWallet(session, makeAltanaClient(settings.attributionCode), makePublicClient(settings.rpcUrl), settings.dollar);
+    const ownerKey = process.env.OWNER_PRIVATE_KEY;
+    const fx = new TextileClient({ signProof: ownerKey ? ownerProofSigner(requireKey("OWNER_PRIVATE_KEY")) : undefined });
+    // Cedis through Mento; naira through Textile.
+    // Textile quotes against USD₮ only, so naira suppliers are available only when DOLLAR=USDT.
+    const rails = { GHSm: new MentoRail(await createMentoQuoter(), wallet, { dollar: settings.dollar }), ...(settings.dollar === "USDT" ? { cNGN: new TextileRail(fx) } : {}) };
+    exec = new PaymentExecutor(ledger, wallet, rails, { maxUsdtPerOrder: settings.maxUsdtPerOrder, maxUsdtPerRun: settings.maxUsdtPerRun, log });
+    // Finish anything an earlier run left half-done before starting new orders.
+    for (const p of ledger.list(["QUOTED", "SWAP_SUBMITTING", "SWAPPED", "PAY_SUBMITTING"])) {
+      const r = await exec.advance(p);
+      log(`${p.purchaseOrderId}: ${r.payment.state} ${r.note}`);
+    }
+  } catch (e) {
+    ledger.close();
+    throw e;
+  }
+  return {
+    approver,
+    /** Returns a one-line result for the owner. */
+    async settle(o: PurchaseOrder, pharmacy: string): Promise<string> {
+      if (!ledger.getByOrder(o.id)) {
+        const earlier = storedDecision(ledger, o.id);
+        if (earlier?.decision === "declined") {
+          return `You declined this exact order earlier today (${o.id}), so it stays unpaid. Change a quantity to make a new order.`;
+        }
+        // New order: the owner decides first (Telegram, or --yes at the command line).
+        log(`${o.id}: asking the owner via ${approver.via}…`);
+        const d = await decide(ledger, approver, o, pharmacy);
+        if (d.decision !== "approved") {
+          const said = `${o.id}: ${d.decision === "declined" ? "declined by the owner" : "no answer in time"}; not paid.`;
+          log(said);
+          return said;
+        }
+        log(`${o.id}: approved by ${d.by ?? "owner"} via ${d.via} at ${d.at}`);
+      }
+      const d = storedDecision(ledger, o.id);
+      const r = await exec.payOrder(o, d ? `approved by ${d.by ?? "owner"} via ${d.via} at ${d.at}` : undefined);
+      log(`${o.id}: ${r.payment.state} ${r.note}`);
+      return (r.payment.state === "PAID" || r.payment.state === "RECONCILED") && r.payment.payTx
+        ? `Paid ${o.id}: https://celoscan.io/tx/${r.payment.payTx}`
+        : `${o.id}: ${r.payment.state}. ${r.note}`;
+    },
+    close: () => ledger.close(),
+  };
+}
+
 function printOrders(orders: PurchaseOrder[]): void {
   if (!orders.length) return log("Nothing needs restocking today.");
   for (const o of orders) {
@@ -107,42 +167,47 @@ async function main(): Promise<void> {
       if (settings.inventorySource === "sample" && !values.inventory) {
         throw new Error("Refusing to pay from the bundled demo data. Use INVENTORY_SOURCE=haxenmed or --inventory <file with real suppliers>.");
       }
-      const ledger = new Ledger(settings.dbPath);
+      const payer = await openPayer(makeApprover());
       try {
-        const session = loadSession(settings.sessionPath, requireKey("SESSION_PRIVATE_KEY"));
-        const wallet = new AltanaAgentWallet(session, makeAltanaClient(settings.attributionCode), makePublicClient(settings.rpcUrl), settings.dollar);
-        const ownerKey = process.env.OWNER_PRIVATE_KEY;
-        const fx = new TextileClient({ signProof: ownerKey ? ownerProofSigner(requireKey("OWNER_PRIVATE_KEY")) : undefined });
-        // Cedis through Mento; naira through Textile.
-        // Textile quotes against USD₮ only, so naira suppliers are available only when DOLLAR=USDT.
-        const rails = { GHSm: new MentoRail(await createMentoQuoter(), wallet, { dollar: settings.dollar }), ...(settings.dollar === "USDT" ? { cNGN: new TextileRail(fx) } : {}) };
-        const exec = new PaymentExecutor(ledger, wallet, rails, { maxUsdtPerOrder: settings.maxUsdtPerOrder, maxUsdtPerRun: settings.maxUsdtPerRun, log });
-        // Finish anything an earlier run left half-done before starting new orders.
-        for (const p of ledger.list(["QUOTED", "SWAP_SUBMITTING", "SWAPPED", "PAY_SUBMITTING"])) {
-          const r = await exec.advance(p);
-          log(`${p.purchaseOrderId}: ${r.payment.state} ${r.note}`);
-        }
-        const approver = makeApprover();
         for (const o of orders) {
-          if (!ledger.getByOrder(o.id)) {
-            // New order: the owner decides first (Telegram, or --yes at the command line).
-            log(`${o.id}: asking the owner via ${approver.via}…`);
-            const d = await decide(ledger, approver, o, snap.pharmacy);
-            if (d.decision !== "approved") {
-              log(`${o.id}: ${d.decision === "declined" ? "declined by the owner" : "no answer in time"}; not paid`);
-              continue;
-            }
-            log(`${o.id}: approved by ${d.by ?? "owner"} via ${d.via} at ${d.at}`);
-          }
-          const d = storedDecision(ledger, o.id);
-          const r = await exec.payOrder(o, d ? `approved by ${d.by ?? "owner"} via ${d.via} at ${d.at}` : undefined);
-          log(`${o.id}: ${r.payment.state} ${r.note}`);
-          if (approver instanceof TelegramApprover) {
-            await approver.notify(r.payment.state === "PAID" ? `Paid ${o.id}: https://celoscan.io/tx/${r.payment.payTx}` : `${o.id}: ${r.payment.state}. ${r.note}`);
-          }
+          const said = await payer.settle(o, snap.pharmacy);
+          if (payer.approver instanceof TelegramApprover) await payer.approver.notify(said);
         }
       } finally {
-        ledger.close();
+        payer.close();
+      }
+      return;
+    }
+
+    case "listen": {
+      // The owner orders by Telegram message or voice note. Without --yes: previews only.
+      const token = process.env.TELEGRAM_BOT_TOKEN;
+      const owner = process.env.TELEGRAM_OWNER_CHAT_ID;
+      if (!token || !owner) throw new Error("listen needs TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_CHAT_ID in .env");
+      if (values.yes && (process.env.APPROVAL ?? "cli") !== "telegram") throw new Error("listen --yes needs APPROVAL=telegram, so every order is approved with the Pay button");
+      if (values.yes && settings.inventorySource === "sample" && !values.inventory) {
+        throw new Error("Refusing to pay from the bundled demo data. Use INVENTORY_SOURCE=haxenmed or --inventory <file with real suppliers>.");
+      }
+      const source = inventory();
+      const payer = values.yes ? await openPayer(makeApprover()) : null;
+      const voice = process.env.WHISPER_MODEL ? whisperTranscriber(process.env.WHISPER_MODEL, process.env.WHISPER_LANGUAGE ?? "en") : undefined;
+      if (!voice) log("Voice notes: off (set WHISPER_MODEL in .env to a whisper.cpp model file to switch them on).");
+      let stopping = false;
+      process.once("SIGINT", () => {
+        stopping = true;
+        log("Stopping after the current poll…");
+      });
+      try {
+        await new OrderListener(new TelegramClient(token), owner, {
+          snapshot: () => source.snapshot(),
+          plan: (snap) => planRestock(snap, { coverDays: Number(values["cover-days"]), day: today() }),
+          settle: payer ? (o, snap) => payer.settle(o, snap.pharmacy) : undefined,
+          transcribe: voice,
+          today,
+          log,
+        }).run(() => stopping);
+      } finally {
+        payer?.close();
       }
       return;
     }
@@ -301,7 +366,7 @@ async function main(): Promise<void> {
     }
 
     default:
-      log("Commands: plan, run [--yes], status, wallet, telegram:whoami, telegram:test, reconcile [--from-block N], owner:grant, owner:revoke, owner:identity, owner:resume <id>");
+      log("Commands: plan, run [--yes], listen [--yes], status, wallet, telegram:whoami, telegram:test, reconcile [--from-block N], owner:grant, owner:revoke, owner:identity, owner:resume <id>");
       if (command) process.exitCode = 1;
   }
 }

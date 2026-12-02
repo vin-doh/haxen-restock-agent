@@ -40,6 +40,13 @@ The pharmacy owner does, at all times, and the chain enforces it.
 
   Set-up: create a bot with @BotFather and put `TELEGRAM_BOT_TOKEN` in `.env`. Send `/start` to the bot, run `npm run agent -- telegram:whoami`, and put your id in `TELEGRAM_OWNER_CHAT_ID`. Then check it with `npm run agent -- telegram:test`.
 
+- **The owner can also order by message or voice note** (`npm run agent -- listen --yes`). They write *"order 8 ORS and 5 paracetamol"*, or say it in a Telegram voice note, and the agent replies with the priced order and the same ✅ Pay / ❌ Don't pay buttons. *"restock"* asks for today's plan.
+  - The message is matched word by word against the pharmacy's own catalogue (no AI model guesses an item or a number). Units are rounded up to whole cartons, and the owner is told. Anything unclear (an unknown item, no quantity, two possible items) is asked back, never guessed.
+  - Only the owner's own private chat is read; anyone else is refused. Messages sent before the agent started are skipped.
+  - A message only drafts an order. Paying it still needs the Pay tap, and the onchain caps and the local limits still apply. The same order asked for twice on the same day has the same id, so it can't be paid twice.
+  - Voice notes are transcribed on the owner's machine by ffmpeg's built-in whisper filter (ffmpeg 8+, plus a whisper.cpp model file in `WHISPER_MODEL`). No audio leaves the machine. The agent replies with what it heard before showing the order.
+  - Without `--yes`, `listen` only previews orders.
+
 ## How it handles money safely
 
 The payment code is built the way a payments backend should be, not like a script:
@@ -115,6 +122,7 @@ Going live on mainnet uses real money. Use small amounts.
 cp .env.example .env                     # then add OWNER_PRIVATE_KEY (never commit .env)
 npm run agent -- owner:grant --usd-per-day 6 --ghs-per-day 60 --days 14
 npm run agent -- run                     # dry run: shows orders, stops before paying
+npm run agent -- listen --yes            # take orders from the owner on Telegram (each one still needs Pay)
 npm run agent -- run --yes --inventory path/to/real-suppliers.json
 npm run agent -- status
 npm run agent -- reconcile --from-block <block the wallet was funded>
@@ -135,13 +143,14 @@ src/fx/textile-rail.ts      Textile rail: USD₮ -> cNGN (naira), off by default
 src/wallet/altana.ts        session-key wallet, permissions, chain reads
 src/wallet/owner.ts         owner actions: grant, revoke
 src/planner.ts              reorder planning
+src/chat/                   orders by Telegram message or voice note: parser, listener, local transcription
 src/sim/                    simulated Mento, Textile, wallet and chain, and the web demo
 app/                        Next.js web app
 ```
 
 ## Status
 
-Built and tested against simulated services (54 tests). The Mento sizing was checked read-only against mainnet: paying GH₵368 needs about 31.5 dollars, with a guaranteed minimum of exactly GH₵368.00.
+Built and tested against simulated services (70 tests). The Mento sizing was checked read-only against mainnet: paying GH₵368 needs about 31.5 dollars, with a guaranteed minimum of exactly GH₵368.00.
 
 On Celo mainnet so far:
 

@@ -14,8 +14,17 @@ import type { Approver, Decision } from "./approver.ts";
 type Update = {
   update_id: number;
   callback_query?: { id: string; from: { id: number; first_name?: string; username?: string }; data?: string; message?: { message_id: number; chat: { id: number } } };
-  message?: { chat: { id: number; first_name?: string; username?: string; type: string }; text?: string };
+  message?: {
+    message_id?: number;
+    from?: { id: number; username?: string };
+    chat: { id: number; first_name?: string; username?: string; type: string };
+    text?: string;
+    voice?: { file_id: string; duration: number; file_size?: number };
+  };
 };
+
+/** The largest voice note the agent will download (Telegram voice notes are ~16 KB per 10 s). */
+export const MAX_VOICE_BYTES = 2_000_000;
 
 export class TelegramError extends Error {}
 
@@ -61,6 +70,23 @@ export class TelegramClient {
   getUpdates(offset: number | undefined, timeoutSec: number): Promise<Update[]> {
     return this.call<Update[]>("getUpdates", { offset, timeout: timeoutSec, allowed_updates: ["callback_query", "message"] }, (timeoutSec + 10) * 1000);
   }
+
+  /** Downloads a file the owner sent (a voice note). Size-capped; the token stays out of errors. */
+  async downloadFile(fileId: string, maxBytes = MAX_VOICE_BYTES): Promise<Uint8Array> {
+    const f = await this.call<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId });
+    if (!f.file_path) throw new TelegramError("Telegram getFile: no file path (file too big for bots?)");
+    if ((f.file_size ?? 0) > maxBytes) throw new TelegramError(`Telegram file is ${f.file_size} bytes; the limit is ${maxBytes}`);
+    let res: Response;
+    try {
+      res = await this.fetchFn(`https://api.telegram.org/file/bot${this.token}/${f.file_path}`, { signal: AbortSignal.timeout(30_000) });
+    } catch (e) {
+      throw new TelegramError(`Telegram file download failed: ${(e as Error).name}`);
+    }
+    if (!res.ok) throw new TelegramError(`Telegram file download: HTTP ${res.status}`);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.byteLength > maxBytes) throw new TelegramError(`Telegram file is ${buf.byteLength} bytes; the limit is ${maxBytes}`);
+    return buf;
+  }
 }
 
 export class TelegramApprover implements Approver {
@@ -105,7 +131,13 @@ export class TelegramApprover implements Approver {
       for (const u of updates) {
         offset = u.update_id + 1;
         const cq = u.callback_query;
-        if (!cq?.data) continue;
+        if (!cq?.data) {
+          // The owner wrote while an order is waiting: one thing at a time.
+          if (u.message?.chat.id === this.ownerId && (u.message.text || u.message.voice)) {
+            await this.tg.call("sendMessage", { chat_id: this.ownerId, text: "Please answer the order above first (✅ Pay or ❌ Don't pay), then send your next message." }).catch(() => {});
+          }
+          continue;
+        }
         const [answer, got] = cq.data.split(":");
         const fromOwner = cq.from.id === this.ownerId;
         const thisRequest = got === code && cq.message?.message_id === sent.message_id && (answer === "ok" || answer === "no");
