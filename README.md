@@ -1,22 +1,23 @@
 # HaxenMed Restock Agent
 
-An agent that keeps a pharmacy in Ghana stocked and pays its suppliers in cedis on Celo, from a wallet the pharmacy owner controls.
+Built for pharmacies in Ghana. The pharmacist tells the agent what to order on Telegram, typed or as a voice note, or the agent spots low stock itself. It prices the order in cedis, asks the owner, and only after they tap Pay converts dollars to the cedi stablecoin (GHSm) on Mento and pays the supplier on Celo. No wallet screens, no exchange: the agent works from a wallet the owner controls, inside limits the chain enforces.
 
-Built for **Agents Open for Business** (Celo × Loops House, Nov–Dec 2026), track: **Altana Smart Agentic Wallets**.
+Built for **Agents Open for Business** (Celo × Loops House, Nov–Dec 2026), track: **Altana Smart Agentic Wallets**. Try it: **https://haxen-restock-agent.vercel.app**
 
 ## The job it does
 
-> TODO before submission: name the pilot pharmacy and its supplier, and say in one or two sentences how they pay each other today (method, days to clear, cost). Judges score "a named user with a real job done".
+When a pharmacy runs low on paracetamol or ORS and the reorder waits on a supplier payment, patients are turned away. This agent closes that gap.
 
-When a pharmacy runs low on paracetamol or ORS and the reorder waits on a supplier payment, patients are turned away. This agent closes that gap: it notices the shortfall, pays the supplier in cedis the same day, and keeps a record the owner can check.
+**Pilot:** a community pharmacy in Sunyani orders on Telegram and taps Pay; the agent pays a wholesale pharmacy in Sunyani in cedis, straight to the supplier's own wallet. HaxenTech operates the agent and funds its wallet for the pilot.
 
 The agent:
 
-1. **Reads stock levels**: stock on hand, sales rate, supplier and unit price, from a stock file today. It is built for HaxenMed, the pharmacy system we run for pharmacies in Ghana. A key-protected HaxenMed endpoint client is included; the endpoint itself is not yet live.
-2. **Plans the reorder**: anything at or below its reorder point gets enough whole cartons to cover lead time plus two weeks.
-3. **Converts dollars (USDC) to Ghana cedis (GHSm)** on Mento, Celo's stablecoin exchange. It swaps just enough that even the worst price it allows still covers the invoice.
-4. **Pays the supplier in GHSm** on Celo, from the pharmacy's Altana wallet, inside the limits the owner set.
-5. **Reconciles**: it checks its own books against the chain and reports anything that doesn't match.
+1. **Takes the order**: the pharmacist says or types what they need on Telegram, e.g. *"order 8 ORS and 5 paracetamol"*. It is matched word by word against the pharmacy's own catalogue; anything unclear is asked back, never guessed.
+2. **Or spots low stock itself**: with stock levels from HaxenMed, the pharmacy system we run for pharmacies in Ghana (a read-only, key-protected restock endpoint), anything at or below its reorder point gets enough whole cartons to cover lead time plus two weeks.
+3. **Asks before paying**: the priced order in cedis, with ✅ Pay / ❌ Don't pay. No answer means no payment.
+4. **Converts dollars (USDC) to Ghana cedis (GHSm)** on Mento, Celo's stablecoin exchange. It swaps just enough that even the worst price it allows still covers the invoice.
+5. **Pays the supplier in GHSm** on Celo, from an Altana wallet, inside the limits the owner set.
+6. **Reconciles**: it checks its own books against the chain and reports anything that doesn't match.
 
 GHSm is the Mento Ghanaian Cedi (formerly cGHS), at `0xfAeA5F3404bbA20D3cc2f8C4B0A888F55a3c7313`. Mento routes USDC (or USD₮) → USDm → GHSm through its Router (`0x4861840C2EfB2b98312B0aE34d86fD73E8f9B6f6`).
 
