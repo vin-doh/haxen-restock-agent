@@ -68,7 +68,7 @@ The tests in `test/` cover each of these against a simulated Mento, wallet and c
 | Conversion | Mento Router, USDC → USDm → GHSm, exact-input swap sized so the minimum output covers the invoice |
 | Wallet | Altana smart agentic wallet (EIP-7702), session key with spend caps, allowlist, expiry |
 | Identity | ERC-8004 agent [#10181](https://8004scan.io/agents/celo/10181), registered by the Altana SDK after the wallet's first owner action ([tx](https://celoscan.io/tx/0x540f14d7da1adf3a1969225481201a059649813d808bf6102cf359d79f4a70f4)) |
-| Attribution | ERC-8021 tag on every transaction, our code set via the Altana SDK's `appCode` |
+| Attribution | ERC-8021 tag on every transaction the agent sends (swap and payment), our code set via the Altana SDK's `appCode`. The owner's own grant and revoke are sent by Altana without it |
 
 The code also includes a Textile FX rail for suppliers paid in naira (cNGN). It is off unless the owner grants a cNGN cap, and our pilot doesn't use it.
 
