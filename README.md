@@ -8,7 +8,7 @@ Built for **Agents Open for Business** (Celo × Loops House, Nov–Dec 2026), tr
 
 When a pharmacy runs low on paracetamol or ORS and the reorder waits on a supplier payment, patients are turned away. This agent closes that gap.
 
-**Pilot:** a community pharmacy in Sunyani orders on Telegram and taps Pay; the agent pays a wholesale pharmacy in Sunyani in cedis, straight to the supplier's own wallet. HaxenTech operates the agent and funds its wallet for the pilot.
+**Pilot:** a community pharmacy in Sunyani needs stock from a wholesale pharmacy in Sunyani. HaxenTech operates the agent and funds its wallet for the pilot, and approves each order on Telegram; the agent pays the wholesaler in cedis, straight to their own wallet, and the wholesaler gets the order on Telegram with the proof of payment and the delivery address. **First order paid on 2 Dec 2026:** GH₵35.00 for 8 ORS sachets and 5 paracetamol strips ([payment](https://celoscan.io/tx/0xa5ad0033afb07ea97723f30495b63606865ae35ea60fc4d82c1412bbe276d616), tagged).
 
 The agent:
 
@@ -157,7 +157,7 @@ app/                        Next.js web app
 
 ## Status
 
-Built and tested against simulated services (70 tests). The Mento sizing was checked read-only against mainnet: paying GH₵368 needs about 31.5 dollars, with a guaranteed minimum of exactly GH₵368.00.
+Built and tested against simulated services (83 tests), and live on Celo mainnet with a real pilot. The Mento sizing was checked read-only against mainnet: paying GH₵368 needs about 31.5 dollars, with a guaranteed minimum of exactly GH₵368.00.
 
 On Celo mainnet so far:
 
@@ -167,10 +167,12 @@ On Celo mainnet so far:
 | Fund (USDC) | [tx](https://celoscan.io/tx/0x56878ed109a812a40116c0e3bbf9eb6a948aac1b7dd22a2ce4218059435c6588) | 5.943224 USDC for one small order plus fees |
 | Grant the session key | [tx](https://celoscan.io/tx/0x687c6f416d2d016551666412f952b9306bbdd3923ecdf827c540308c94b6765b) | Caps of 6 USDC and GH₵60 a day, allowlist of approve / Mento Router / transfers, expires 13 Dec 2026. Cost about 17.06 CELO net (registration, margin refunded) plus 0.041 USDC relay fee |
 | ERC-8004 identity | [tx](https://celoscan.io/tx/0x540f14d7da1adf3a1969225481201a059649813d808bf6102cf359d79f4a70f4) | Agent [#10181](https://8004scan.io/agents/celo/10181); 0.021 USDC relay fee |
+| **First pilot order: swap** | [tx](https://celoscan.io/tx/0x04a3153a0ec13391bb94f4cb90ce31f9f087da25ebb79c36d936ef3651d2df6c) | 2 Dec 2026. After Pay was tapped on Telegram (by HaxenTech, which operates the agent for the pharmacy in this pilot): 2.988982 USDC → GH₵35.18 (GHSm) on Mento, minimum out GH₵35.00. **Tagged** |
+| **First pilot order: payment** | [tx](https://celoscan.io/tx/0xa5ad0033afb07ea97723f30495b63606865ae35ea60fc4d82c1412bbe276d616) | GH₵35.00 to the wholesale pharmacy in Sunyani's own wallet, for 8 ORS sachets and 5 paracetamol strips ordered for a community pharmacy in Sunyani. The wholesaler got the order on Telegram with the proof and delivery address. **Tagged** |
 
-`npm run agent -- reconcile --from-block 83896085` matches the ledger to the chain to the last unit for every token. The owner's two admin transactions are recorded as owner actions, so their fees are booked as network fees, not as unexplained outflows.
+`npm run agent -- reconcile --from-block 83896085` matches the ledger to the chain to the last unit for every token, finds the pilot payment onchain with our tag, and books both relay fees (0.0196 USDC in total). The owner's two admin transactions are recorded as owner actions, so their fees are booked as network fees, not as unexplained outflows.
 
-Not done yet: the first supplier payment (USDC → GHSm on Mento, then GHSm to the supplier, both carrying our ERC-8021 tag), then a revoke and a refused run. Their transaction links will be added here.
+Next: a revoke and a refused run (the owner switching the agent off), then a re-grant.
 
 ## License
 

@@ -117,6 +117,28 @@ function readQuantity(ws: string[]): { qty: number; rest: string[] } | null {
   return null;
 }
 
+/** Splits a run of words before each number that starts a new quantity ("8 ors 5 paracetamol" -> two items). */
+function splitAtNumbers(ws: string[]): string[][] {
+  const out: string[][] = [];
+  let cur: string[] = [];
+  let hasQty = false;
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i]!;
+    const prev = ws[i - 1];
+    // A number word continuing another ("twenty five", "two hundred", "a dozen") is not a new quantity.
+    const startsQty = /^\d+$/.test(w) || (w in NUMBER_WORDS && !["a", "an", "hundred", "dozen"].includes(w) && !(prev && prev in NUMBER_WORDS));
+    if (startsQty && hasQty) {
+      out.push(cur);
+      cur = [];
+      hasQty = false;
+    }
+    if (startsQty) hasQty = true;
+    cur.push(w);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
 export function parseOrderText(text: string, snap: InventorySnapshot, day: string): ChatRequest {
   const clean = text.trim().toLowerCase().replace(/\s+/g, " ");
   if (!clean || HELP.test(clean)) return { kind: "help" };
@@ -147,9 +169,15 @@ export function parseOrderText(text: string, snap: InventorySnapshot, day: strin
 
   const lines = new Map<string, { item: StockItem; qty: number; asked: string[] }>();
   let unplaced: string | undefined;
-  const parts = body.split(/,|;|&|\+|\band\b|\n/).map((p) => p.trim()).filter(Boolean);
-  for (const part of parts) {
-    const ws = words(part);
+  // Items are split at "and", commas and the like, and also at each new number: speech-to-text
+  // drops or mishears the "and" ("8 ORS in 5 paracetamol"), and every quantity starts an item.
+  const chunks = body
+    .split(/,|;|&|\+|\band\b|\n/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .flatMap((p) => splitAtNumbers(words(p)));
+  for (const ws of chunks) {
+    const part = ws.join(" ");
     const q = readQuantity(ws);
     const phrase = (q?.rest ?? ws).filter((w) => !FILLER.has(w) && !PACK_WORDS.has(w));
     if (!phrase.length) continue; // e.g. a stray "please"

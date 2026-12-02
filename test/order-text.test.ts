@@ -85,6 +85,13 @@ test("speech-to-text spellings: spelled-out letters, misheard words and names", 
   // Small talk around an order is skipped; an unknown item with a number is still asked back.
   assert.equal(order("Order 8 ORS and 5 paracetamol. That's all, thank you.").orders[0]!.total, GHS("35"));
   assert.equal(parseOrderText("all that 8 guaras and 5 paras. it come all.", snap, DAY).kind, "not_understood");
+  // Real voice note before the first payment: "and" heard as "in", paracetamol as "parasycom".
+  // The second item must be asked back, never silently dropped (which would order only the ORS).
+  const misheard = parseOrderText("For that 8 ORS in 5 parasycom world.", snap, DAY);
+  assert.equal(misheard.kind, "not_understood");
+  assert.match((misheard as { message: string }).message, /couldn't find "parasycom world"/);
+  assert.deepEqual(order("8 ORS 5 paracetamol").orders[0]!.lines.map((l) => [l.sku, l.qty]), [["ORS-SACHET", 8], ["PCM-500-STRIP", 5]]);
+  assert.equal(order("twenty five paracetamol").orders[0]!.lines[0]!.qty, 25, "a two-word number stays one quantity");
   // A real Telegram voice note, transcribed by the small.en model on the owner's PC.
   assert.equal(order("other 8 ORS such as and 5 paracetamol").orders[0]!.total, GHS("35"));
 });
