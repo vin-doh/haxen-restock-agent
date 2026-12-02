@@ -3,7 +3,10 @@
 //
 // Safety rules (on top of the approval rules in approval/telegram.ts):
 //  - Only messages from the owner's own Telegram id, in a private chat, are read. Others get a refusal.
-//  - Messages that were waiting before the listener started are skipped, never acted on.
+//  - Messages that were waiting before the listener started are skipped, never acted on
+//    (except invite links people tapped while it was off: those only connect a chat, they order nothing).
+//  - People connect with one-time invite links (contacts.ts): the owner orders and approves, a
+//    supplier only receives paid orders.
 //  - A message only drafts an order. Paying needs the owner's Pay tap, then the onchain session caps
 //    and the local per-order and per-run limits still apply.
 //  - Without --yes the listener only previews orders; it never asks to pay.
@@ -12,6 +15,7 @@ import type { TelegramClient, TelegramUpdate } from "../approval/telegram.ts";
 import type { InventorySnapshot } from "../inventory/source.ts";
 import type { PurchaseOrder } from "../planner.ts";
 import { helpText, parseOrderText } from "./order-text.ts";
+import type { Contacts } from "./contacts.ts";
 
 export type ListenHooks = {
   snapshot(): Promise<InventorySnapshot>;
@@ -22,24 +26,40 @@ export type ListenHooks = {
   transcribe?(audio: Uint8Array): Promise<string>;
   today(): string;
   log(s: string): void;
+  /** Invite links and who is connected. Absent: only the fixed owner id. */
+  contacts?: Contacts;
 };
+
+const INVITE = /^\/start\s+([A-Za-z0-9_-]{6,64})$/;
 
 export class OrderListener {
   private readonly tg: TelegramClient;
-  private readonly ownerId: number;
+  private readonly ownerFn: () => number | null;
   private readonly hooks: ListenHooks;
   private readonly pollSec: number;
 
-  constructor(tg: TelegramClient, ownerChatId: string | number, hooks: ListenHooks, opts: { pollSec?: number } = {}) {
-    const id = Number(ownerChatId);
-    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("TELEGRAM_OWNER_CHAT_ID must be the owner's numeric Telegram id");
+  /** ownerChatId: a fixed id, or a function (the owner changes when someone accepts the owner invite). */
+  constructor(tg: TelegramClient, ownerChatId: string | number | (() => number | null), hooks: ListenHooks, opts: { pollSec?: number } = {}) {
+    if (typeof ownerChatId !== "function") {
+      const id = Number(ownerChatId);
+      if (!Number.isSafeInteger(id) || id <= 0) throw new Error("TELEGRAM_OWNER_CHAT_ID must be the owner's numeric Telegram id");
+      this.ownerFn = () => id;
+    } else this.ownerFn = ownerChatId;
     this.tg = tg;
-    this.ownerId = id;
     this.hooks = hooks;
     this.pollSec = opts.pollSec ?? 25;
   }
 
+  private get ownerId(): number | null {
+    return this.ownerFn();
+  }
+
+  private sendTo(chatId: number, text: string): Promise<unknown> {
+    return this.tg.call("sendMessage", { chat_id: chatId, text }).catch((e) => this.hooks.log(`could not reply: ${(e as Error).message}`));
+  }
+
   private say(text: string): Promise<unknown> {
+    if (this.ownerId === null) return Promise.resolve();
     return this.tg.call("sendMessage", { chat_id: this.ownerId, text }).catch((e) => this.hooks.log(`could not reply: ${(e as Error).message}`));
   }
 
@@ -61,10 +81,19 @@ export class OrderListener {
     }
     const m = u.message;
     if (!m) return;
+    if (m.chat.type === "private" && this.hooks.contacts && INVITE.test((m.text ?? "").trim())) {
+      await this.acceptInvite(m.chat.id, (m.text ?? "").trim().match(INVITE)![1]!, m.chat.first_name ?? m.chat.username ?? String(m.chat.id));
+      return;
+    }
     const fromOwner = m.chat.type === "private" && m.chat.id === this.ownerId && (m.from?.id ?? m.chat.id) === this.ownerId;
     if (!fromOwner) {
+      const supplier = m.chat.type === "private" ? this.hooks.contacts?.supplierOf(m.chat.id) : null;
+      if (supplier) {
+        await this.sendTo(m.chat.id, `You're connected as ${supplier.name}. Paid orders arrive here, with what to deliver and where. Orders are placed by the pharmacy.`);
+        return;
+      }
       this.hooks.log(`ignored a message from chat ${m.chat.id} (not the owner)`);
-      await this.tg.call("sendMessage", { chat_id: m.chat.id, text: "This agent only takes orders from the pharmacy owner. If that's you, ask your HaxenMed contact to connect your Telegram account." }).catch(() => {});
+      await this.sendTo(m.chat.id, "This agent only takes orders from the pharmacy owner. If that's you, ask your HaxenMed contact for your invite link.");
       return;
     }
 
@@ -111,6 +140,29 @@ export class OrderListener {
     }
   }
 
+  /** Someone tapped an invite link: connect them as owner or supplier (never changes a payout wallet). */
+  private async acceptInvite(chatId: number, code: string, name: string): Promise<void> {
+    const r = this.hooks.contacts!.redeem(code, { id: chatId, name });
+    if (!r.ok) {
+      this.hooks.log(`invite ${code.slice(0, 4)}… refused for chat ${chatId}: ${r.reason}`);
+      await this.sendTo(chatId, r.reason);
+      return;
+    }
+    const snap = await this.hooks.snapshot().catch(() => null);
+    const pharmacy = snap?.pharmacy ?? "the pharmacy";
+    if (r.invite.role === "owner") {
+      this.hooks.log(`${name} (chat ${chatId}) is now the owner`);
+      await this.sendTo(chatId, `✅ You're connected as the owner of ${pharmacy}.
+
+Tell me what you need, typed or as a voice note, e.g. "8 ORS and 5 paracetamol". I'll reply with the price. Nothing is paid until you tap ✅ Pay.`);
+    } else {
+      this.hooks.log(`${name} (chat ${chatId}) is now connected as supplier ${r.invite.supplierName}`);
+      await this.sendTo(chatId, `✅ You're connected as ${r.invite.supplierName}.
+
+When ${pharmacy} pays for an order, you'll get it here: what to deliver, where, and proof of payment. There's nothing else you need to do.`);
+    }
+  }
+
   private async place(orders: PurchaseOrder[], snap: InventorySnapshot): Promise<void> {
     for (const o of orders) {
       if (!this.hooks.settle) {
@@ -124,7 +176,12 @@ export class OrderListener {
 
   /** Listens until stop() returns true. Messages sent before it started are skipped. */
   async run(stop: () => boolean = () => false): Promise<void> {
-    const waiting = await this.tg.getUpdates(-1, 0);
+    // Messages from before the start are skipped, except invite links tapped while the agent was off.
+    const waiting = await this.tg.getUpdates(undefined, 0);
+    for (const u of waiting) {
+      const m = u.message;
+      if (m && m.chat.type === "private" && this.hooks.contacts && INVITE.test((m.text ?? "").trim())) await this.handle(u);
+    }
     let offset = waiting.length ? waiting[waiting.length - 1]!.update_id + 1 : undefined;
     this.hooks.log(`Listening for the owner's messages on Telegram${this.hooks.settle ? "" : " (preview only)"}. Ctrl-C to stop.`);
     while (!stop()) {

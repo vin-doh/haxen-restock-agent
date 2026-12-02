@@ -43,6 +43,8 @@ export type InventorySnapshot = {
   suppliers: Supplier[];
   /** Suppliers whose payout address is a zero or burn address (demo data). The executor refuses to pay them. */
   unspendableSuppliers?: string[];
+  /** Where suppliers deliver: sent to the supplier with each paid order, nowhere else. */
+  deliverTo?: { address?: string; gps?: string; phone?: string };
 };
 
 export interface InventorySource {
@@ -146,7 +148,13 @@ export function validateSnapshot(raw: unknown): InventorySnapshot {
     if ((x.packSize as number) < 1) fail(`item ${x.sku}: packSize must be at least 1`);
     return x as unknown as StockItem;
   });
-  return { pharmacy: s.pharmacy as string, takenAt: String(s.takenAt ?? new Date().toISOString()), items, suppliers, unspendableSuppliers: unspendable };
+  const dt = (s.deliverTo ?? {}) as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : undefined);
+  const deliverTo = { address: text(dt.address), gps: text(dt.gps), phone: text(dt.phone) };
+  return {
+    pharmacy: s.pharmacy as string, takenAt: String(s.takenAt ?? new Date().toISOString()), items, suppliers, unspendableSuppliers: unspendable,
+    ...(deliverTo.address || deliverTo.gps || deliverTo.phone ? { deliverTo } : {}),
+  };
 }
 
 /** Zero and burn addresses: fine in demo data, never a real payee. */

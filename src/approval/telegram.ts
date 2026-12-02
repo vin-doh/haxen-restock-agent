@@ -105,19 +105,28 @@ export class TelegramClient {
 export class TelegramApprover implements Approver {
   readonly via = "Telegram";
   private readonly tg: TelegramClient;
-  private readonly ownerId: number;
+  private readonly ownerFn: () => number;
   private readonly waitMs: number;
   private readonly pollSec: number;
   private readonly now: () => number;
 
-  constructor(tg: TelegramClient, ownerChatId: string | number, opts: { waitMs?: number; pollSec?: number; now?: () => number } = {}) {
-    const id = Number(ownerChatId);
-    if (!Number.isSafeInteger(id) || id <= 0) throw new TelegramError("TELEGRAM_OWNER_CHAT_ID must be the owner's numeric Telegram id (run telegram:whoami)");
+  /** ownerChatId: a fixed id, or a function (the owner can change when someone accepts the owner invite). */
+  constructor(tg: TelegramClient, ownerChatId: string | number | (() => number | null), opts: { waitMs?: number; pollSec?: number; now?: () => number } = {}) {
+    const check = (v: unknown): number => {
+      const id = Number(v);
+      if (!Number.isSafeInteger(id) || id <= 0) throw new TelegramError("No pharmacy owner is connected on Telegram yet (send them an owner invite: telegram:invite owner)");
+      return id;
+    };
+    if (typeof ownerChatId !== "function") check(ownerChatId);
+    this.ownerFn = typeof ownerChatId === "function" ? () => check(ownerChatId()) : () => check(ownerChatId);
     this.tg = tg;
-    this.ownerId = id;
     this.waitMs = opts.waitMs ?? 15 * 60_000;
     this.pollSec = opts.pollSec ?? 25;
     this.now = opts.now ?? Date.now;
+  }
+
+  private get ownerId(): number {
+    return this.ownerFn();
   }
 
   async request(order: PurchaseOrder, summary: string): Promise<Decision> {

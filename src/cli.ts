@@ -14,6 +14,8 @@
 //   owner:note-tx <txHash> [purpose]   Mark a transaction as the owner's own (its fees stop being "unexplained").
 //   telegram:whoami            Setup: list who has messaged your bot (to find your owner chat id).
 //   telegram:test              Send a test message to the owner.
+//   telegram:invite owner | supplier <id>   A one-time link that connects someone's Telegram (one tap).
+//   telegram:contacts          Who is connected: the owner and each supplier.
 //   telegram:setup             Set the bot's welcome text and "/" menu, so a new user knows what to do.
 //   wallet                     Read-only: the wallet address, its CELO, USD₮ and GHSm, and whether it has acted onchain.
 import { parseArgs } from "node:util";
@@ -25,7 +27,7 @@ import { TextileClient } from "./fx/textile.ts";
 import { TextileRail } from "./fx/textile-rail.ts";
 import { MentoRail } from "./fx/mento.ts";
 import { createMentoQuoter } from "./fx/mento-sdk.ts";
-import { FileInventorySource, HaxenMedInventorySource, type InventorySource, type SupplierWallets } from "./inventory/source.ts";
+import { FileInventorySource, HaxenMedInventorySource, type InventorySnapshot, type InventorySource, type SupplierWallets } from "./inventory/source.ts";
 import { existsSync, readFileSync } from "node:fs";
 
 const SUPPLIER_WALLETS = "state/suppliers.json";
@@ -41,6 +43,8 @@ import { grantAgentSession, ownerProofSigner, ownerWallet, revokeAgentSession } 
 import { OrderListener } from "./chat/listen.ts";
 import { whisperTranscriber } from "./chat/voice.ts";
 import { setBotProfile } from "./chat/bot-profile.ts";
+import { Contacts, INVITE_DAYS, type Invite } from "./chat/contacts.ts";
+import { notifySupplier } from "./chat/supplier.ts";
 import { HaxenMedWholesale, sendPaidOrder, sendPendingOrders } from "./inventory/haxenmed-wholesale.ts";
 import type { Hex } from "viem";
 
@@ -81,13 +85,18 @@ function haxenmedWholesale(): HaxenMedWholesale {
 }
 
 /** APPROVAL=telegram asks the owner on Telegram before each new order; otherwise --yes counts as the owner's approval. */
+/** Who is connected on Telegram (state/contacts.json): the owner and each supplier. */
+const contacts = new Contacts();
+/** The owner: whoever accepted the owner invite, else TELEGRAM_OWNER_CHAT_ID from .env. */
+const ownerChat = () => contacts.ownerId(process.env.TELEGRAM_OWNER_CHAT_ID);
+
 function makeApprover(): Approver {
   if ((process.env.APPROVAL ?? "cli") !== "telegram") return new CliApprover();
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  const owner = process.env.TELEGRAM_OWNER_CHAT_ID;
-  if (!token || !owner) throw new Error("APPROVAL=telegram needs TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_CHAT_ID in .env (see README)");
+  if (!token) throw new Error("APPROVAL=telegram needs TELEGRAM_BOT_TOKEN in .env (see README)");
+  if (!ownerChat()) throw new Error("No pharmacy owner is connected on Telegram yet. Make an owner invite: npm run agent -- telegram:invite owner");
   const minutes = Number(process.env.APPROVAL_WAIT_MINUTES ?? "15");
-  return new TelegramApprover(new TelegramClient(token), owner, { waitMs: minutes * 60_000 });
+  return new TelegramApprover(new TelegramClient(token), ownerChat, { waitMs: minutes * 60_000 });
 }
 
 function today(): string {
@@ -125,7 +134,8 @@ async function openPayer(approver: Approver, haxenmed?: HaxenMedWholesale) {
   return {
     approver,
     /** Returns a one-line result for the owner. */
-    async settle(o: PurchaseOrder, pharmacy: string): Promise<string> {
+    async settle(o: PurchaseOrder, snap: InventorySnapshot): Promise<string> {
+      const pharmacy = snap.pharmacy;
       if (!ledger.getByOrder(o.id)) {
         const earlier = storedDecision(ledger, o.id);
         if (earlier?.decision === "declined") {
@@ -145,7 +155,12 @@ async function openPayer(approver: Approver, haxenmed?: HaxenMedWholesale) {
       const r = await exec.payOrder(o, d ? `approved by ${d.by ?? "owner"} via ${d.via} at ${d.at}` : undefined);
       log(`${o.id}: ${r.payment.state} ${r.note}`);
       if ((r.payment.state === "PAID" || r.payment.state === "RECONCILED") && r.payment.payTx) {
-        const paid = `Paid ${o.id}: https://celoscan.io/tx/${r.payment.payTx}`;
+        const lines = [`Paid ${o.id}: https://celoscan.io/tx/${r.payment.payTx}`];
+        // The supplier gets the order on Telegram: what to deliver, where, and the proof of payment.
+        const token = process.env.TELEGRAM_BOT_TOKEN;
+        if (token && !haxenmed) lines.push(await notifySupplier(new TelegramClient(token), contacts, o, snap, r.payment.payTx as Hex));
+        const paid = lines.join("\n");
+        log(paid);
         if (!haxenmed) return paid;
         // The wholesaler gets the order in their HaxenMed dashboard, already marked paid.
         const sent = await sendPaidOrder(ledger, haxenmed, o, r.payment.payTx as Hex);
@@ -190,7 +205,7 @@ async function main(): Promise<void> {
       const payer = await openPayer(makeApprover());
       try {
         for (const o of orders) {
-          const said = await payer.settle(o, snap.pharmacy);
+          const said = await payer.settle(o, snap);
           if (payer.approver instanceof TelegramApprover) await payer.approver.notify(said);
         }
       } finally {
@@ -202,8 +217,9 @@ async function main(): Promise<void> {
     case "listen": {
       // The owner orders by Telegram message or voice note. Without --yes: previews only.
       const token = process.env.TELEGRAM_BOT_TOKEN;
-      const owner = process.env.TELEGRAM_OWNER_CHAT_ID;
-      if (!token || !owner) throw new Error("listen needs TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_CHAT_ID in .env");
+      if (!token) throw new Error("listen needs TELEGRAM_BOT_TOKEN in .env");
+      // With no owner yet, it still runs, so the owner can connect with their invite link.
+      if (!ownerChat()) log("No owner connected yet: send them an owner invite (telegram:invite owner).");
       if (values.yes && (process.env.APPROVAL ?? "cli") !== "telegram") throw new Error("listen --yes needs APPROVAL=telegram, so every order is approved with the Pay button");
       if (values.yes && settings.inventorySource === "sample" && !values.inventory) {
         throw new Error("Refusing to pay from the bundled demo data. Use INVENTORY_SOURCE=haxenmed or --inventory <file with real suppliers>.");
@@ -226,10 +242,11 @@ async function main(): Promise<void> {
         log("Stopping after the current poll…");
       });
       try {
-        await new OrderListener(new TelegramClient(token), owner, {
+        await new OrderListener(new TelegramClient(token), ownerChat, {
           snapshot: () => source.snapshot(),
           plan: (snap) => planRestock(snap, { coverDays: Number(values["cover-days"]), day: today() }),
-          settle: payer ? (o, snap) => payer.settle(o, snap.pharmacy) : undefined,
+          settle: payer ? (o, snap) => payer.settle(o, snap) : undefined,
+          contacts,
           transcribe: voice,
           today,
           log,
@@ -257,6 +274,37 @@ async function main(): Promise<void> {
       if (!token) throw new Error("Put TELEGRAM_BOT_TOKEN in .env first (from @BotFather)");
       await setBotProfile(new TelegramClient(token));
       log("Bot profile set: welcome text, short description and the /help menu.");
+      return;
+    }
+
+    case "telegram:invite": {
+      // A one-time link that connects a person's Telegram: "owner" (orders and approves), or
+      // "supplier <supplierId>" (receives paid orders). It never sets or changes a payout wallet.
+      const token = process.env.TELEGRAM_BOT_TOKEN;
+      if (!token) throw new Error("Put TELEGRAM_BOT_TOKEN in .env first");
+      const role = arg;
+      let invite: Invite;
+      if (role === "owner") invite = { role: "owner" };
+      else if (role === "supplier") {
+        const id = positionals[2];
+        const snap = await inventory().snapshot();
+        const sup = snap.suppliers.find((x) => x.id === id);
+        if (!sup) throw new Error(`Usage: telegram:invite supplier <supplierId>. Suppliers: ${snap.suppliers.map((x) => `${x.id} (${x.name})`).join(", ")}`);
+        invite = { role: "supplier", supplierId: sup.id, supplierName: sup.name };
+      } else throw new Error("Usage: telegram:invite owner | telegram:invite supplier <supplierId>");
+      const me = await new TelegramClient(token).call<{ username: string }>("getMe");
+      const code = contacts.createInvite(invite);
+      log(`Invite for ${invite.role === "owner" ? "the pharmacy owner" : invite.supplierName} (works once, for ${INVITE_DAYS} days):`);
+      log(`  https://t.me/${me.username}?start=${code}`);
+      log("Send it to them. They tap it, then Start. The agent must be running (listen) to welcome them; a tap while it's off is picked up when it starts.");
+      return;
+    }
+
+    case "telegram:contacts": {
+      const c = contacts.summary();
+      log(`Owner: ${c.owner ?? `(none from an invite; .env TELEGRAM_OWNER_CHAT_ID ${process.env.TELEGRAM_OWNER_CHAT_ID ? "is set" : "is not set"})`}`);
+      for (const x of c.suppliers) log(`Supplier ${x.supplierId}: ${x.name}`);
+      if (!c.suppliers.length) log("No suppliers connected yet.");
       return;
     }
 

@@ -34,7 +34,8 @@ function fakeTelegram(updates: object[][] = []) {
     const body = JSON.parse(String(init?.body ?? "{}"));
     if (method === "sendMessage") sent.push({ chat_id: body.chat_id, text: body.text });
     if (method === "getFile") return reply({ file_path: "voice/file_1.oga", file_size: 3 });
-    if (method === "getUpdates") return reply(body.offset === -1 ? [{ update_id: 9 }] : updates[poll++] ?? []);
+    // The listener reads what was waiting at start with offset undefined and timeout 0.
+    if (method === "getUpdates") return reply(body.offset === -1 || (body.offset === undefined && body.timeout === 0) ? [{ update_id: 9 }] : updates[poll++] ?? []);
     return reply({ message_id: 1 });
   }) as unknown as typeof fetch;
   return { sent, calls, tg: new TelegramClient(TOKEN, fetchFn, { retryPauseMs: 1 }) };
