@@ -14,6 +14,7 @@
 //   owner:note-tx <txHash> [purpose]   Mark a transaction as the owner's own (its fees stop being "unexplained").
 //   telegram:whoami            Setup: list who has messaged your bot (to find your owner chat id).
 //   telegram:test              Send a test message to the owner.
+//   telegram:setup             Set the bot's welcome text and "/" menu, so a new user knows what to do.
 //   wallet                     Read-only: the wallet address, its CELO, USD₮ and GHSm, and whether it has acted onchain.
 import { parseArgs } from "node:util";
 import { privateKeyToAccount } from "viem/accounts";
@@ -39,6 +40,7 @@ import { TelegramApprover, TelegramClient, recentChats } from "./approval/telegr
 import { grantAgentSession, ownerProofSigner, ownerWallet, revokeAgentSession } from "./wallet/owner.ts";
 import { OrderListener } from "./chat/listen.ts";
 import { whisperTranscriber } from "./chat/voice.ts";
+import { setBotProfile } from "./chat/bot-profile.ts";
 
 loadDotEnv();
 const settings = readSettings();
@@ -223,6 +225,15 @@ async function main(): Promise<void> {
       return;
     }
 
+    case "telegram:setup": {
+      // The bot's public profile: welcome text on the empty chat, short description, "/" menu.
+      const token = process.env.TELEGRAM_BOT_TOKEN;
+      if (!token) throw new Error("Put TELEGRAM_BOT_TOKEN in .env first (from @BotFather)");
+      await setBotProfile(new TelegramClient(token));
+      log("Bot profile set: welcome text, short description and the /restock and /help menu.");
+      return;
+    }
+
     case "telegram:test": {
       const a = makeApprover();
       if (!(a instanceof TelegramApprover)) throw new Error("Set APPROVAL=telegram (and the two TELEGRAM_ values) in .env first");
@@ -366,7 +377,7 @@ async function main(): Promise<void> {
     }
 
     default:
-      log("Commands: plan, run [--yes], listen [--yes], status, wallet, telegram:whoami, telegram:test, reconcile [--from-block N], owner:grant, owner:revoke, owner:identity, owner:resume <id>");
+      log("Commands: plan, run [--yes], listen [--yes], status, wallet, telegram:whoami, telegram:test, telegram:setup, reconcile [--from-block N], owner:grant, owner:revoke, owner:identity, owner:resume <id>");
       if (command) process.exitCode = 1;
   }
 }

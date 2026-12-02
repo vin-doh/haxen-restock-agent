@@ -72,7 +72,9 @@ test("a message from anyone but the owner is refused and never reaches settle()"
   let settled = 0;
   await new OrderListener(tg, OWNER, hooks({ settle: async () => (settled++, "paid") })).handle(text(10, STRANGER, "order 8 ORS"));
   assert.equal(settled, 0);
-  assert.deepEqual(sent, [{ chat_id: STRANGER, text: "This agent only takes orders from the pharmacy owner." }]);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.chat_id, STRANGER);
+  assert.match(sent[0]!.text, /only takes orders from the pharmacy owner/);
   const group = { update_id: 11, message: { from: { id: OWNER }, chat: { id: -100, type: "group" }, text: "order 8 ORS" } };
   await new OrderListener(tg, OWNER, hooks({ settle: async () => (settled++, "paid") })).handle(group);
   assert.equal(settled, 0, "the owner writing in a group doesn't count either");

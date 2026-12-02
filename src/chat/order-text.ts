@@ -200,11 +200,16 @@ export function parseOrderText(text: string, snap: InventorySnapshot, day: strin
 /** What the bot says to /start or anything it can't place: what it can do, and the catalogue. */
 export function helpText(snap: InventorySnapshot): string {
   const items = snap.items.map((i) => `• ${i.name} (packs of ${i.packSize}, ${i.unitPrice} each, from ${snap.suppliers.find((s) => s.id === i.supplierId)?.name ?? "?"})`);
+  const first = snap.items[0];
+  const example = first ? `order ${first.packSize * 2} ${first.name}` : "order 8 ORS";
   return [
-    `${snap.pharmacy}: restock agent`,
-    `Send an order in plain words, typed or as a voice note, e.g. "order 8 ORS and 5 paracetamol".`,
-    `Send "restock" for what's running low today.`,
-    `Nothing is paid until you tap ✅ Pay.`,
+    `👋 Hello, ${snap.pharmacy}. I'm your restock agent.`,
+    ``,
+    `Tell me what you need, typed or as a voice note. For example:`,
+    `• "${example}"`,
+    `• "restock" to see what's running low`,
+    ``,
+    `I'll reply with the priced order. Nothing is paid until you tap ✅ Pay.`,
     ``,
     `I can order:`,
     ...items,

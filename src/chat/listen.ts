@@ -64,7 +64,7 @@ export class OrderListener {
     const fromOwner = m.chat.type === "private" && m.chat.id === this.ownerId && (m.from?.id ?? m.chat.id) === this.ownerId;
     if (!fromOwner) {
       this.hooks.log(`ignored a message from chat ${m.chat.id} (not the owner)`);
-      await this.tg.call("sendMessage", { chat_id: m.chat.id, text: "This agent only takes orders from the pharmacy owner." }).catch(() => {});
+      await this.tg.call("sendMessage", { chat_id: m.chat.id, text: "This agent only takes orders from the pharmacy owner. If that's you, ask your HaxenMed contact to connect your Telegram account." }).catch(() => {});
       return;
     }
 
