@@ -10,22 +10,42 @@ export default function Home() {
           <span className="tag">Altana smart agentic wallet</span>
           <span className="tag">ERC-8004 · ERC-8021</span>
         </div>
-        <h1>Keeps a pharmacy stocked. Pays suppliers in cedis.</h1>
+        <h1>Say what you need. Tap Pay. The supplier gets cedis.</h1>
         <p>
-          Built for pharmacies in Ghana. The agent notices what is running low, orders whole cartons, converts US dollars to Ghana
-          cedis (GHSm) on Mento for at least what the supplier is owed, and pays them in cedis on Celo. It acts from a wallet the pharmacy owner controls, inside limits the
-          chain enforces.
+          Built for pharmacies in Ghana. The pharmacist tells the agent what to order on Telegram, typed or as a voice note, or the agent
+          spots low stock itself. It prices the order in cedis, asks the owner, and only after they tap Pay converts dollars to the cedi
+          stablecoin (GHSm) on Mento and pays the supplier on Celo. No wallet screens, no exchange: the agent works from a wallet the owner
+          controls, inside limits the chain enforces.
         </p>
         <div className="row">
-          <Link className="btn btn-primary" href="/demo">Try a restock →</Link>
+          <Link className="btn btn-primary" href="/demo">Try it: send the agent an order →</Link>
           <Link className="btn btn-ghost" href="/live">Live on Celo</Link>
         </div>
+        <div className="tg hero-chat" aria-label="Example conversation with the agent on Telegram">
+          <div className="tg-mine">🎙 &ldquo;Order eight ORS sachets and five paracetamol.&rdquo;</div>
+          <div className="tg-bubble">
+            <div className="tg-from">HaxenMed Restock Agent</div>
+            <div style={{ whiteSpace: "pre-wrap" }}>{"🎙 I heard: \"Order 8 ORS sachets and 5 paracetamol.\"\n\n• 8 × ORS sachet: 20 GHSm\n• 5 × Paracetamol 500mg strip: 15 GHSm\nTotal: 35 GHSm\n\nPay this order?"}</div>
+            <div className="tg-buttons">
+              <span className="tg-btn tg-picked">✅ Pay</span>
+              <span className="tg-btn">❌ Don&apos;t pay</span>
+            </div>
+          </div>
+          <div className="tg-bubble">
+            <div className="tg-from">HaxenMed Restock Agent</div>
+            Paid: 35 GHSm to the supplier&apos;s own wallet, with a Celoscan link.
+          </div>
+        </div>
+        <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 8 }}>
+          An example of the real Telegram flow. Voice notes are turned into text on the owner&apos;s own computer; nothing is paid without the
+          owner&apos;s tap.
+        </p>
       </section>
 
       <section>
         <h2>What it does</h2>
         <div className="grid">
-          <div className="card"><div className="step-n">1</div><h3>Reads stock</h3><p>Stock on hand, sales per day, supplier and unit price, from a stock file. Built for HaxenMed, the pharmacy system we run for pharmacies in Ghana.</p></div>
+          <div className="card"><div className="step-n">1</div><h3>Hears the order, or reads stock</h3><p>The owner says or types what they need, matched word by word against the pharmacy&apos;s catalogue; anything unclear is asked back. Or it reads stock levels from HaxenMed, the pharmacy system we run for pharmacies in Ghana.</p></div>
           <div className="card"><div className="step-n">2</div><h3>Plans the reorder</h3><p>Anything at or below its reorder point gets enough whole cartons to cover the supplier's lead time plus two weeks. Every line says why.</p></div>
           <div className="card"><div className="step-n">3</div><h3>Converts on Mento</h3><p>Swaps just enough USDC to Ghana cedis (GHSm) on Mento that even the worst allowed price covers the invoice. Swaps that point at an unknown contract are refused.</p></div>
           <div className="card"><div className="step-n">4</div><h3>Pays and reconciles</h3><p>Cedis go to the supplier's own wallet. Then the agent checks its books against the chain and flags anything it can't explain.</p></div>

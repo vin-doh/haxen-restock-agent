@@ -22,7 +22,7 @@ function body() {
     endpoints: {
       health: "GET /api/health",
       demoInfo: "GET /api/demo (live Mento cedi rate and the scenario list)",
-      demoRun: 'POST /api/demo with JSON {"scenario": "normal"} (scenarios below)',
+      demoRun: 'POST /api/demo with JSON {"scenario": "normal"} (scenarios below); add "message": "order 10 ORS and 8 paracetamol" to start from an owner message, parsed like the Telegram bot',
       pages: ["/", "/demo", "/live"],
     },
     scenarios: SCENARIOS,

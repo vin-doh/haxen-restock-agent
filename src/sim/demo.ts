@@ -11,6 +11,7 @@ import { planRestock, type PurchaseOrder } from "../planner.ts";
 import { FakeChain, FakeMento, FakeTextile, FakeWallet, WALLET, type WalletScript } from "./rails.ts";
 import { MentoRail } from "../fx/mento.ts";
 import { orderSummary } from "../approval/approver.ts";
+import { helpText, parseOrderText } from "../chat/order-text.ts";
 import sample from "../../data/sample-inventory.json" with { type: "json" };
 
 export const SCENARIOS = {
@@ -37,7 +38,15 @@ export type DemoInput = {
   /** Cedis per USDC to price the simulated swap with (the web route passes Mento's live quote). */
   ghsPerUsd?: number;
   attributionCode: string;
+  /**
+   * What the owner sent the agent on Telegram, e.g. "order 10 ORS and 8 paracetamol". Parsed by the
+   * same code the real bot uses. Absent: the agent plans from the stock levels instead.
+   */
+  message?: string;
 };
+
+/** The longest owner message the demo accepts. */
+export const MAX_MESSAGE = 300;
 
 export type DemoStep = { kind: "plan" | "log" | "chain" | "owner" | "recover" | "result"; text: string; tx?: Hex };
 
@@ -53,6 +62,8 @@ export type DemoResult = {
   reconcile: { findings: Finding[]; balances: Array<{ currency: string; ledger: string; chain: string }> };
   supplierReceived: string;
   transactionsSent: number;
+  /** When the owner started it with a message: what they wrote and what the agent answered before any order. */
+  chat?: { message: string; replies: string[] };
 };
 
 export function demoSnapshot(stock: Record<string, number> = {}): InventorySnapshot {
@@ -96,9 +107,31 @@ export async function runDemo(input: DemoInput): Promise<DemoResult> {
     say("owner", `Owner funded the agent wallet with ${atomicToWhole(funding, 6)} USDC (simulated).`);
 
     const snapshot = demoSnapshot(input.stock);
-    const orders = planRestock(snapshot, { coverDays: 14, day: new Date().toISOString().slice(0, 10) });
-    if (!orders.length) say("plan", "Nothing is at or below its reorder point, so there is nothing to order.");
-    for (const o of orders) say("plan", `Planned ${o.id}: ${o.lines.length} line(s) from ${o.supplier.name}, total ${fmt(o.total, o.supplier.currency)}.`);
+    const day = new Date().toISOString().slice(0, 10);
+    let orders: PurchaseOrder[];
+    let chat: DemoResult["chat"];
+    const message = input.message?.trim().slice(0, MAX_MESSAGE);
+    if (message) {
+      // The owner wrote to the agent: the same parser as the real Telegram bot.
+      const req = parseOrderText(message, snapshot, day);
+      chat = { message, replies: [] };
+      say("owner", `The owner sent the agent: "${message}" (simulated Telegram message).`);
+      if (req.kind === "order") {
+        orders = req.orders;
+        chat.replies.push(...req.notes);
+        for (const n of req.notes) say("plan", n);
+      } else if (req.kind === "restock") {
+        orders = planRestock(snapshot, { coverDays: 14, day });
+      } else {
+        orders = [];
+        chat.replies.push(req.kind === "help" ? helpText(snapshot) : req.message);
+        say("plan", `The agent could not place an order from that, so it asked back and did nothing else: ${req.kind === "help" ? "sent the help and catalogue" : req.message}`);
+      }
+    } else {
+      orders = planRestock(snapshot, { coverDays: 14, day });
+      if (!orders.length) say("plan", "Nothing is at or below its reorder point, so there is nothing to order.");
+    }
+    for (const o of orders) say("plan", `${message ? "Priced" : "Planned"} ${o.id}: ${o.lines.length} line(s) from ${o.supplier.name}, total ${fmt(o.total, o.supplier.currency)}.`);
 
     const exec = new PaymentExecutor(ledger, wallet, { GHSm: new MentoRail(mento, wallet, { dollar: "USDC" }), cNGN: fx.asRail() }, {
       maxUsdtPerOrder: BigInt(Math.round((input.maxUsdtPerOrder ?? 60) * 1e6)),
@@ -179,6 +212,7 @@ export async function runDemo(input: DemoInput): Promise<DemoResult> {
       approvals,
       supplierReceived: fmt(await chain.balance("GHSm", SIM_SUPPLIER), "GHSm"),
       transactionsSent: wallet.calls.length,
+      chat,
     };
   } finally {
     ledger.close();

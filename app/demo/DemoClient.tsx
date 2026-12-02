@@ -16,8 +16,11 @@ type Result = {
   reconcile: { findings: Finding[]; balances: Array<{ currency: string; ledger: string; chain: string }> };
   supplierReceived: string;
   transactionsSent: number;
+  chat?: { message: string; replies: string[] };
   error?: string;
 };
+
+const EXAMPLES = ["order 10 ORS and 8 paracetamol", "Order eight O-R-S sachets and a box of amoxicillin, thank you", "restock", "order 1000000 insulin"];
 
 const SCENARIOS: Array<[string, string, string]> = [
   ["normal", "Everything works", "Quote, approve, swap, pay, reconcile."],
@@ -35,6 +38,8 @@ const kindLabel: Record<string, string> = { plan: "Plan", log: "Agent", chain: "
 
 export default function DemoClient({ items }: { items: Item[] }) {
   const [scenario, setScenario] = useState("normal");
+  const [start, setStart] = useState<"stock" | "message">("message");
+  const [message, setMessage] = useState(EXAMPLES[0]!);
   const [stock, setStock] = useState<Record<string, number>>(Object.fromEntries(items.map((i) => [i.sku, i.stock])));
   const [perOrder, setPerOrder] = useState(60);
   const [perRun, setPerRun] = useState(100);
@@ -57,7 +62,7 @@ export default function DemoClient({ items }: { items: Item[] }) {
       const res = await fetch("/api/demo", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ scenario, stock, maxUsdtPerOrder: perOrder, maxUsdtPerRun: perRun }),
+        body: JSON.stringify({ scenario, stock, maxUsdtPerOrder: perOrder, maxUsdtPerRun: perRun, ...(start === "message" ? { message } : {}) }),
       });
       const data = (await res.json()) as Result;
       if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
@@ -72,7 +77,45 @@ export default function DemoClient({ items }: { items: Item[] }) {
   return (
     <div className="demo">
       <div className="card panel">
-        <h3>What goes wrong?</h3>
+        <h3>How does it start?</h3>
+        <label className="radio">
+          <input type="radio" name="start" checked={start === "message"} onChange={() => setStart("message")} />
+          <span>
+            <strong>The owner tells the agent</strong>
+            <br />
+            <span style={{ color: "var(--muted)" }}>A Telegram message or voice note, in plain words.</span>
+          </span>
+        </label>
+        {start === "message" && (
+          <div style={{ margin: "4px 0 10px 26px" }}>
+            <textarea
+              aria-label="The owner's message to the agent"
+              rows={2}
+              maxLength={300}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              style={{ width: "100%", resize: "vertical" }}
+            />
+            <div className="examples">
+              {EXAMPLES.map((ex) => (
+                <button key={ex} type="button" className="example" onClick={() => setMessage(ex)}>
+                  {ex}
+                </button>
+              ))}
+            </div>
+            <small style={{ color: "var(--muted)" }}>Try to break it. Anything unclear is asked back, never guessed.</small>
+          </div>
+        )}
+        <label className="radio">
+          <input type="radio" name="start" checked={start === "stock"} onChange={() => setStart("stock")} />
+          <span>
+            <strong>The agent checks the stock</strong>
+            <br />
+            <span style={{ color: "var(--muted)" }}>It orders whatever is at or below its reorder point.</span>
+          </span>
+        </label>
+
+        <h3 style={{ marginTop: 16 }}>What goes wrong?</h3>
         {SCENARIOS.map(([id, title, hint]) => (
           <label key={id} className="radio">
             <input type="radio" name="scenario" value={id} checked={scenario === id} onChange={() => setScenario(id)} />
@@ -146,9 +189,29 @@ function ResultView({ r }: { r: Result }) {
         </div>
       </div>
 
+      {r.chat && (
+        <div className="card">
+          <h3>The owner&apos;s phone: Telegram</h3>
+          <div className="tg">
+            <div className="tg-mine">{r.chat.message}</div>
+            {r.chat.replies.map((t, i) => (
+              <div key={i} className="tg-bubble">
+                <div className="tg-from">HaxenMed Restock Agent</div>
+                <div style={{ whiteSpace: "pre-wrap" }}>{t}</div>
+              </div>
+            ))}
+            {r.orders.length === 0 && <div style={{ color: "var(--muted)", fontSize: 13 }}>No order was made, so nothing was quoted or sent.</div>}
+          </div>
+          <p style={{ color: "var(--muted)", fontSize: 13, margin: "8px 0 0" }}>
+            Parsed by the same code as the real bot: plain word matching against the pharmacy&apos;s catalogue, no AI model. Voice notes are
+            turned into text on the owner&apos;s own computer first.
+          </p>
+        </div>
+      )}
+
       {r.approvals.map((a) => (
         <div key={a.order} className="card">
-          <h3>The owner&apos;s phone: Telegram</h3>
+          <h3>{r.chat ? "Then the agent asks before paying" : "The owner's phone: Telegram"}</h3>
           <div className="tg">
             <div className="tg-bubble">
               <div className="tg-from">HaxenMed Restock Agent</div>

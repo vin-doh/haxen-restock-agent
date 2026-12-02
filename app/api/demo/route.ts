@@ -1,7 +1,7 @@
 // Runs one simulated restock with the agent's real code. Nothing here touches mainnet:
 // the wallet, Mento and the chain are simulators. Only the cedi rate is live
 // (Mento's own quote for USDC -> GHSm on Celo), so the numbers match today's market.
-import { SCENARIOS, runDemo, type Scenario } from "../../../src/sim/demo.ts";
+import { MAX_MESSAGE, SCENARIOS, runDemo, type Scenario } from "../../../src/sim/demo.ts";
 import { TOKENS } from "../../../src/config.ts";
 
 export const runtime = "nodejs";
@@ -55,9 +55,13 @@ export async function POST(request: Request) {
       if (n !== undefined && /^[A-Z0-9-]{1,32}$/.test(k)) stock[k] = n;
     }
   }
+  if (body.message !== undefined && (typeof body.message !== "string" || body.message.length > MAX_MESSAGE)) {
+    return Response.json({ error: `message must be text of at most ${MAX_MESSAGE} characters` }, { status: 400 });
+  }
   const rate = await liveRate();
   const result = await runDemo({
     scenario,
+    message: typeof body.message === "string" ? body.message : undefined,
     stock,
     maxUsdtPerOrder: num(body.maxUsdtPerOrder, 0, 10_000),
     maxUsdtPerRun: num(body.maxUsdtPerRun, 0, 10_000),

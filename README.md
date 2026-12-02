@@ -85,7 +85,7 @@ The code also includes a Textile FX rail for suppliers paid in naira (cNGN). It 
 
 ## Live demo, for people and for agents
 
-The web app is at **https://haxen-restock-agent.vercel.app**. Its "Try a restock" page runs this repo's real planner, ledger, payment code and reconciler against a simulated Mento, wallet and chain, priced at Mento's live cedi rate. No real money moves.
+The web app is at **https://haxen-restock-agent.vercel.app**. Its "Try a restock" page runs this repo's real planner, ledger, payment code and reconciler against a simulated Mento, wallet and chain, priced at Mento's live cedi rate. You can start it the way the owner does, by typing an order in plain words, which goes through the same parser as the Telegram bot. No real money moves.
 
 Agents and automated reviewers can call it directly. No key is needed; plain HTTP clients work:
 
@@ -100,6 +100,10 @@ curl https://haxen-restock-agent.vercel.app/api/demo
 # crash_after_transfer, transfer_lost, cap_hit, revoked
 curl -X POST https://haxen-restock-agent.vercel.app/api/demo \
   -H 'content-type: application/json' -d '{"scenario":"crash_after_swap"}'
+
+# Start it the way the owner does on Telegram: a plain-words order, parsed by the real bot's code
+curl -X POST https://haxen-restock-agent.vercel.app/api/demo \
+  -H 'content-type: application/json' -d '{"scenario":"normal","message":"order 10 ORS and 8 paracetamol"}'
 ```
 
 The site is on Vercel. If an automated request ever gets HTTP 403, that is most likely Vercel's own screening of unfamiliar automated traffic, not this app: the app has no login, key or user-agent check. The same demo runs locally with `npm install && npm run dev`, then `http://localhost:3000/demo`.
