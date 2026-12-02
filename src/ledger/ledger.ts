@@ -361,6 +361,14 @@ export class Ledger {
     this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
   }
 
+  /** Every meta entry whose key starts with `prefix`. */
+  metaWithPrefix(prefix: string): Array<{ key: string; value: string }> {
+    return (this.db.prepare("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ? ORDER BY key").all(prefix.length, prefix) as Row[]).map((r) => ({
+      key: r.key as string,
+      value: r.value as string,
+    }));
+  }
+
   private inTx(): boolean {
     return this.db.isTransaction;
   }

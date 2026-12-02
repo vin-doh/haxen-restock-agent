@@ -48,6 +48,8 @@ The pharmacy owner does, at all times, and the chain enforces it.
   - Voice notes are transcribed on the owner's machine by ffmpeg's built-in whisper filter (ffmpeg 8+, plus a whisper.cpp model file in `WHISPER_MODEL`). No audio leaves the machine. The agent replies with what it heard before showing the order.
   - Without `--yes`, `listen` only previews orders.
 
+- **The order reaches the wholesaler in HaxenMed** (`listen --yes --wholesale`). With HaxenMed Wholesale, the system the wholesaler already uses, the catalogue, pack prices and the wholesaler's wallet come from HaxenMed. After the owner taps Pay and the agent pays on Celo, it sends the order to HaxenMed with the transaction hash. **HaxenMed reads the payment from Celo itself** (succeeded, cedis to that wholesaler's wallet, at least the total, never used before) and only then places the order, recorded as paid. The wholesaler sees it in their HaxenMed dashboard with its pick list, and the payment settles the invoice when they dispatch. If HaxenMed is unreachable after a payment, the order is kept and sent on the next start, never twice. The HaxenMed side is in the HaxenMed repository (`/api/agent/wholesale-catalog`, `/api/agent/wholesale-order`).
+
 ## How it handles money safely
 
 The payment code is built the way a payments backend should be, not like a script:

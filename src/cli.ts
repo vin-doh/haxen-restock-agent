@@ -2,7 +2,7 @@
 //
 //   plan                       Show what the agent would order today. Sends nothing.
 //   run [--yes]                Plan, then pay each order. Without --yes it stops before sending.
-//   listen [--yes]             Take orders from the owner on Telegram, typed or as voice notes. Each order
+//   listen [--yes] [--wholesale]  Take orders from the owner on Telegram, typed or as voice notes. Each order
 //                              still needs the owner's Pay tap. Without --yes it only previews them.
 //   status                     Payments, their history, and the ledger's balances.
 //   reconcile [--from-block N] Match the ledger against the chain and report differences.
@@ -41,6 +41,8 @@ import { grantAgentSession, ownerProofSigner, ownerWallet, revokeAgentSession } 
 import { OrderListener } from "./chat/listen.ts";
 import { whisperTranscriber } from "./chat/voice.ts";
 import { setBotProfile } from "./chat/bot-profile.ts";
+import { HaxenMedWholesale, sendPaidOrder, sendPendingOrders } from "./inventory/haxenmed-wholesale.ts";
+import type { Hex } from "viem";
 
 loadDotEnv();
 const settings = readSettings();
@@ -56,6 +58,7 @@ const { values, positionals } = parseArgs({
     days: { type: "string", default: "14" },
     "cover-days": { type: "string", default: "14" },
     inventory: { type: "string" },
+    wholesale: { type: "boolean", default: false },
   },
 });
 const [command, arg] = positionals;
@@ -69,6 +72,12 @@ function inventory(): InventorySource {
     return new HaxenMedInventorySource(settings.haxenmedUrl, settings.haxenmedApiKey, JSON.parse(readFileSync(SUPPLIER_WALLETS, "utf8")) as SupplierWallets);
   }
   return new FileInventorySource("data/sample-inventory.json");
+}
+
+/** HaxenMed Wholesale for --wholesale: the same HAXENMED_URL and agent key as the restock source. */
+function haxenmedWholesale(): HaxenMedWholesale {
+  if (!settings.haxenmedUrl || !settings.haxenmedApiKey) throw new Error("--wholesale needs HAXENMED_URL and HAXENMED_API_KEY in .env");
+  return new HaxenMedWholesale(settings.haxenmedUrl, settings.haxenmedApiKey);
 }
 
 /** APPROVAL=telegram asks the owner on Telegram before each new order; otherwise --yes counts as the owner's approval. */
@@ -90,7 +99,7 @@ function today(): string {
  * and returns settle(): ask the owner about a new order, then pay it only if approved.
  * Used by `run --yes` and `listen --yes`, so both follow exactly the same rules.
  */
-async function openPayer(approver: Approver) {
+async function openPayer(approver: Approver, haxenmed?: HaxenMedWholesale) {
   const ledger = new Ledger(settings.dbPath);
   let exec: PaymentExecutor;
   try {
@@ -107,6 +116,8 @@ async function openPayer(approver: Approver) {
       const r = await exec.advance(p);
       log(`${p.purchaseOrderId}: ${r.payment.state} ${r.note}`);
     }
+    // Paid orders HaxenMed hasn't received yet (it was unreachable last time): send them now.
+    if (haxenmed) for (const line of await sendPendingOrders(ledger, haxenmed)) log(line);
   } catch (e) {
     ledger.close();
     throw e;
@@ -133,9 +144,16 @@ async function openPayer(approver: Approver) {
       const d = storedDecision(ledger, o.id);
       const r = await exec.payOrder(o, d ? `approved by ${d.by ?? "owner"} via ${d.via} at ${d.at}` : undefined);
       log(`${o.id}: ${r.payment.state} ${r.note}`);
-      return (r.payment.state === "PAID" || r.payment.state === "RECONCILED") && r.payment.payTx
-        ? `Paid ${o.id}: https://celoscan.io/tx/${r.payment.payTx}`
-        : `${o.id}: ${r.payment.state}. ${r.note}`;
+      if ((r.payment.state === "PAID" || r.payment.state === "RECONCILED") && r.payment.payTx) {
+        const paid = `Paid ${o.id}: https://celoscan.io/tx/${r.payment.payTx}`;
+        if (!haxenmed) return paid;
+        // The wholesaler gets the order in their HaxenMed dashboard, already marked paid.
+        const sent = await sendPaidOrder(ledger, haxenmed, o, r.payment.payTx as Hex);
+        log(sent);
+        return `${paid}
+${sent}`;
+      }
+      return `${o.id}: ${r.payment.state}. ${r.note}`;
     },
     close: () => ledger.close(),
   };
@@ -190,8 +208,16 @@ async function main(): Promise<void> {
       if (values.yes && settings.inventorySource === "sample" && !values.inventory) {
         throw new Error("Refusing to pay from the bundled demo data. Use INVENTORY_SOURCE=haxenmed or --inventory <file with real suppliers>.");
       }
-      const source = inventory();
-      const payer = values.yes ? await openPayer(makeApprover()) : null;
+      // --wholesale: order from wholesalers on HaxenMed Wholesale (catalogue, prices and wallets come
+      // from HaxenMed; each paid order is sent to the wholesaler's HaxenMed dashboard).
+      const haxenmed = values.wholesale ? haxenmedWholesale() : undefined;
+      if (haxenmed) {
+        const snap = await haxenmed.snapshot();
+        log(`HaxenMed Wholesale: ${snap.items.length} product(s) from ${snap.suppliers.map((x) => x.name).join(", ") || "no wholesaler yet"}`);
+        for (const why of haxenmed.skipped) log(`  not orderable yet: ${why}`);
+      }
+      const source = haxenmed ?? inventory();
+      const payer = values.yes ? await openPayer(makeApprover(), haxenmed) : null;
       const voice = process.env.WHISPER_MODEL ? whisperTranscriber(process.env.WHISPER_MODEL, process.env.WHISPER_LANGUAGE ?? "en") : undefined;
       if (!voice) log("Voice notes: off (set WHISPER_MODEL in .env to a whisper.cpp model file to switch them on).");
       let stopping = false;
