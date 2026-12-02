@@ -85,6 +85,8 @@ test("speech-to-text spellings: spelled-out letters, misheard words and names", 
   // Small talk around an order is skipped; an unknown item with a number is still asked back.
   assert.equal(order("Order 8 ORS and 5 paracetamol. That's all, thank you.").orders[0]!.total, GHS("35"));
   assert.equal(parseOrderText("all that 8 guaras and 5 paras. it come all.", snap, DAY).kind, "not_understood");
+  // A real Telegram voice note, transcribed by the small.en model on the owner's PC.
+  assert.equal(order("other 8 ORS such as and 5 paracetamol").orders[0]!.total, GHS("35"));
 });
 
 test("anything unclear is asked back, never guessed", () => {
