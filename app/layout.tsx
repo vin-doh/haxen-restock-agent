@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import Script from "next/script";
 import NavLinks from "./NavLinks.tsx";
+import ThemeToggle from "./ThemeToggle.tsx";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -9,11 +11,14 @@ export const metadata: Metadata = {
 };
 
 const REPO = "https://github.com/vin-doh/haxen-restock-agent";
+// Runs before the page paints, so a theme picked with the switch never flashes the other one first.
+const themeScript = `try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body>
+        <Script id="theme" strategy="beforeInteractive">{themeScript}</Script>
         <header className="top">
           <div className="wrap">
             <Link href="/" className="brand">
@@ -21,6 +26,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               HaxenMed Restock Agent
             </Link>
             <NavLinks />
+            <ThemeToggle />
           </div>
         </header>
         <main className="wrap">{children}</main>

@@ -4,12 +4,6 @@ export default function Home() {
   return (
     <>
       <section className="hero">
-        <div className="tags">
-          <span className="tag">Celo mainnet</span>
-          <span className="tag">Mento · USDC → GHSm (cedis)</span>
-          <span className="tag">Altana smart agentic wallet</span>
-          <span className="tag">ERC-8004 · ERC-8021</span>
-        </div>
         <h1>Say what you need. Tap Pay. The supplier gets cedis.</h1>
         <p>
           Built for pharmacies in Ghana. The pharmacist tells the agent what to order on Telegram, typed or as a voice note, or the agent
