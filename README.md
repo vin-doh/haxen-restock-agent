@@ -4,6 +4,8 @@ Built for pharmacies in Ghana. The pharmacist tells the agent what to order on T
 
 Built for **Agents Open for Business** (Celo × Loops House, Nov–Dec 2026), track: **Altana Smart Agentic Wallets**. Try it: **https://haxen-restock-agent.vercel.app**
 
+**Demo video (1:47):** https://youtu.be/AujLKE1Npp8. The real pilot: a voice order on Telegram, one tap on Pay, and the wholesaler paid in cedis on Celo.
+
 ## The job it does
 
 When a pharmacy runs low on paracetamol or ORS and the reorder waits on a supplier payment, patients are turned away. This agent closes that gap.

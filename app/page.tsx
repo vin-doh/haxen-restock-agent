@@ -13,6 +13,7 @@ export default function Home() {
         </p>
         <div className="row">
           <Link className="btn btn-primary" href="/demo">Try it: send the agent an order →</Link>
+          <a className="btn btn-ghost" href="https://youtu.be/AujLKE1Npp8" target="_blank" rel="noopener noreferrer">▶ Watch the demo (1:47)</a>
           <Link className="btn btn-ghost" href="/live">Live on Celo</Link>
         </div>
         <div className="tg hero-chat" aria-label="Example conversation with the agent on Telegram">
