@@ -22,3 +22,9 @@ next-env.d.ts
 *.tsbuildinfo
 .claude/
 altana-review-draft.md
+
+# Private planning documents (hackathon pack)
+private/
+
+.vercel
+.env*
