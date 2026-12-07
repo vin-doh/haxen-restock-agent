@@ -159,7 +159,7 @@ app/                        Next.js web app
 
 ## Status
 
-Built and tested against simulated services (83 tests), and live on Celo mainnet with a real pilot. The Mento sizing was checked read-only against mainnet: paying GH₵368 needs about 31.5 dollars, with a guaranteed minimum of exactly GH₵368.00.
+Built and tested against simulated services (88 tests), and live on Celo mainnet with a real pilot. The Mento sizing was checked read-only against mainnet: paying GH₵368 needs about 31.5 dollars, with a guaranteed minimum of exactly GH₵368.00.
 
 On Celo mainnet so far:
 
